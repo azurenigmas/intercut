@@ -34,6 +34,8 @@ type State struct {
 	currentPhase    *ui.Memo[monitorPhase]
 	rooms           []config.Caster
 	Accounts        AccountService
+	Updater         UpdateService
+	updateState     *ui.Signal[UpdateSnapshot]
 	accountsOpen    *ui.Signal[bool]
 	firstGuide      bool
 	guide           *ui.Signal[int]
@@ -130,6 +132,7 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 	appearance := theme.NewStore(initial)
 	st := &State{
 		accountsOpen: ui.NewSignal(false),
+		updateState:  ui.NewSignal(UpdateSnapshot{}),
 		guide:        ui.NewSignal(-1), diagnostics: ui.NewSignal(prefs != nil && prefs.Diagnostics), pasteHint: ui.NewSignal(""),
 		FullScreen:     ui.NewSignal(false),
 		fullExitShown:  ui.NewSignal(false),

@@ -534,8 +534,8 @@ func ActionDock(st *theme.Store, label string, groups ...func()) ui.Element {
 			s.Padding(theme.Space04, theme.Space06),
 			s.BorderWidth(theme.Rim),
 			ui.Animate(motion.Dock),
-			s.Enter(s.Opacity(0), s.Y(theme.Space08), s.Scale(0.97)),
-			s.Exit(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.97)),
+			s.Enter(s.Opacity(0), s.Y(theme.Space16), s.Scale(0.94)),
+			s.Exit(s.Opacity(0), s.Y(theme.Space10), s.Scale(0.96)),
 		)
 
 	if ui.Untrack(st.Palette.Get).StageControls {

@@ -88,7 +88,7 @@ func GlassPanel(el ui.Element, st *theme.Store, clarity float32) ui.Element {
 			tint:     base.Alpha(theme.StageGlassTint),
 			fallback: base,
 			rim:      rim,
-			clarity:  clarity,
+			clarity:  0,
 		}
 	}).Style(s.Dynamic(func() s.Attr {
 		p := st.Palette.Get()
@@ -197,6 +197,8 @@ func DockHandle(st *theme.Store, tr *ui.Transition, scale *ui.Animated, open fun
 		s.Position(s.Absolute), s.Right(theme.Space10), s.Top(s.Percent(50)), s.Padding(theme.Space10, 0), s.Direction(s.Vertical),
 		s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space06), s.Cursor(s.CursorPointer),
 		s.FocusVisible(s.BorderColor(s.Palette.Accent)), ui.LivePose(ui.AnimatedPose{Scale: scale}), ui.Animate(tr),
+		s.Enter(s.Opacity(0), s.X(theme.Space16)),
+		s.Exit(s.Opacity(0), s.X(theme.Space12)),
 		s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()

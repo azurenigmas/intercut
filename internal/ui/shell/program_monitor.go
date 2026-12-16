@@ -96,12 +96,16 @@ func offsetLabel(v live.Status) string {
 	return fmt.Sprintf("%+.2fs", v.OffsetMS/1000)
 }
 
-func (st *State) emptyStage() bool {
-	return st.Page.Get() == Stage && len(st.Workspace.Get().Casters) == 0 && st.Problem.Get() == "" && !st.inputBusy.Get() && !st.FullScreen.Get()
+func (st *State) stageEmpty() bool {
+	return len(st.Workspace.Get().Casters) == 0 && st.Problem.Get() == "" && !st.inputBusy.Get() && !st.FullScreen.Get()
+}
+
+func (st *State) stageIdle() bool {
+	return st.sourceCount() == 0 && st.Problem.Get() == "" && !st.inputBusy.Get() && !st.FullScreen.Get()
 }
 
 func (st *State) centerImport() bool {
-	return st.emptyStage() && !st.InspectorOpen.Get()
+	return st.Page.Get() == Stage && st.stageEmpty() && !st.InspectorOpen.Get()
 }
 
 func standbyFrame(r ui.Rect) ui.Rect {
@@ -110,20 +114,30 @@ func standbyFrame(r ui.Rect) ui.Rect {
 	return ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}
 }
 
-func standbyMonitor(ctx context.Context, st *State) {
-	ui.Show(st.emptyStage, func() {
+func standbyMonitor(ctx context.Context, st *State, dockOpen func() bool) {
+	ui.Show(st.stageIdle, func() {
 		frame := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
 			pal := st.StageTheme.Palette.Peek()
-			col := pal.Stage.Text.Alpha(.08)
-			if st.dragOver.Peek() {
-				col = pal.Accent.Foreground.Alpha(.55)
-			}
 			rect := standbyFrame(r)
-			cornerMarks(p, rect, min(26, rect.H*.14), col)
+			col := pal.Stage.Text.Alpha(.14)
+			tickCol := pal.Stage.Text.Alpha(.07)
+			if st.dragOver.Peek() {
+				col = pal.Accent.Foreground.Alpha(.65)
+				tickCol = pal.Accent.Foreground.Alpha(.38)
+			}
+			cornerMarks(p, rect, min(28, rect.H*.15), col)
+			if rect.W >= 180 {
+				tick := min(8, rect.H*.045)
+				cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+				p.Line(cx-tick, rect.Y+.5, cx+tick, rect.Y+.5, 1, tickCol)
+				p.Line(cx-tick, rect.Y+rect.H-.5, cx+tick, rect.Y+rect.H-.5, 1, tickCol)
+				p.Line(rect.X+.5, cy-tick, rect.X+.5, cy+tick, 1, tickCol)
+				p.Line(rect.X+rect.W-.5, cy-tick, rect.X+rect.W-.5, cy+tick, 1, tickCol)
+			}
 		})
 		ui.Effect(func() { st.dragOver.Get(); st.StageTheme.Palette.Get(); frame.Repaint() })
 	})
-	ui.Show(st.centerImport, func() { standbyActions(ctx, st) }, func() { monitorStatus(st) })
+	ui.Show(func() bool { return st.stageEmpty() && !dockOpen() }, func() { standbyActions(ctx, st) }, func() { monitorStatus(st) })
 }
 
 func (st *State) closePaste() {
@@ -229,15 +243,8 @@ func monitorStatus(st *State) {
 		s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space12),
 		ui.Animate(motion.Fade), s.Exit(s.Opacity(0)),
 	).Children(func() {
-		ui.Show(func() bool { return st.emptyStage() && standbyHint.Get() == "" }, func() {
-			// Minimal studio standby mark when dock is open and stage is empty.
-			ui.Column().PassThrough(true).Style(s.Align(s.Center), s.Gap(theme.Space10), s.Opacity(0.55)).Children(func() {
-				ui.Icon(icons.BrandMark.SVG()).Style(s.Dynamic(func() s.Attr {
-					sz := st.StageTheme.Controls.Get().AvatarSize + theme.Space04
-					return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.StageTheme.Palette.Get().Stage.Muted))
-				}))
-				components.Label(st.StageTheme, "待机中", theme.TextSmall, true).Style(s.LetterSpacing(1.2))
-			})
+		ui.Show(func() bool { return st.stageIdle() && standbyHint.Get() == "" }, func() {
+			standbyCenterpiece(st)
 		}, func() {
 			// Frosted Liquid Glass status capsule for connecting / aligning / error states.
 			components.GlassPanel(ui.Column(), st.StageTheme, 0.25).PassThrough(true).Style(
@@ -332,6 +339,131 @@ func monitorStatus(st *State) {
 		})
 	})
 	ui.Show(func() bool { return st.diagnostics.Get() && phase.Get() == phaseAligning }, func() { alignmentView(st) })
+}
+
+func standbyCenterpiece(st *State) {
+	store := st.StageTheme
+	hovered := ui.NewSignal(false)
+	reveal := motion.Highlight(hovered.Get)
+	stageW := func() float32 {
+		w := float32(st.ViewportWidth.Get())
+		if st.InspectorOpen.Get() && !st.FullScreen.Get() {
+			w -= dockWidth(st) + 2*theme.Space16
+		}
+		return max(240, w)
+	}
+	wordW := func() s.Length {
+		if compactStage(st) {
+			return s.Px(min(132, max(112, stageW()*0.42)))
+		}
+		return s.Px(min(284, max(196, stageW()*0.27)))
+	}
+	waveW := func() s.Length {
+		if compactStage(st) {
+			return s.Px(min(156, max(132, stageW()*0.50)))
+		}
+		return s.Px(min(316, max(224, stageW()*0.30)))
+	}
+
+	// Clean resting state shows only the Intercut wordmark and dual-channel
+	// wave; hovering gently reveals "待机中" underneath without shifting layout.
+	ui.Column().
+		OnHover(hovered.Set).
+		Style(
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Padding(theme.Space24, theme.Space24),
+			s.Dynamic(func() s.Attr {
+				if compactStage(st) {
+					return s.Gap(theme.Space10)
+				}
+				return s.Gap(theme.Space16)
+			}),
+		).Children(func() {
+		components.Wordmark(store, nil).Style(
+			s.Width(wordW), s.AspectRatio(signatureAspect), s.Opacity(0.86),
+		)
+
+		standbyWave(store, waveW)
+
+		ui.Row().PassThrough(true).Style(
+			s.Position(s.Absolute), s.Bottom(theme.Space02),
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space06),
+			ui.LiveOpacity(reveal.Get),
+			ui.LivePose(func() s.Transform {
+				p := reveal.Get()
+				return s.Transform{
+					Y:     6 * (1 - p),
+					Scale: 0.94 + 0.06*p,
+				}
+			}),
+		).Children(func() {
+			components.LiveDot(store, hovered.Get, func() s.Color {
+				return store.Palette.Get().Accent.Foreground
+			})
+			ui.Text("待机中").Style(
+				s.SingleLine(true), s.FontWeight(s.Medium), s.LetterSpacing(2.0),
+				s.Dynamic(func() s.Attr {
+					sz := store.Settings.Get().UIFontSize
+					return s.Of(
+						s.FontSize(theme.TextCaption.Size(sz)),
+						s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
+						s.TextColor(store.Palette.Get().Stage.Muted),
+					)
+				}),
+			)
+		})
+	})
+}
+
+func standbyWave(store *theme.Store, width func() s.Length) {
+	const samples = 96
+	var ptsA, ptsB [samples][2]float32
+	var origin time.Time
+	el := ui.Box().PassThrough(true).Style(s.Width(width), s.Height(30)).Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.Empty() {
+			return
+		}
+		pal := store.Palette.Peek()
+		midY := r.Y + r.H*0.5
+		amp := r.H * 0.36
+
+		// Whisper baseline and end ticks framing the dual-channel horizon.
+		p.Line(r.X, midY, r.X+r.W, midY, 1, pal.Stage.Outline)
+		p.Line(r.X+0.5, midY-4, r.X+0.5, midY+4, 1, pal.Stage.Outline)
+		p.Line(r.X+r.W-0.5, midY-4, r.X+r.W-0.5, midY+4, 1, pal.Stage.Outline)
+
+		var phaseA, phaseB float64
+		if !p.Preferences().ReduceMotion {
+			now := p.Now()
+			if origin.IsZero() {
+				origin = now
+			}
+			// Continuous sub-millisecond elapsed time wrapped independently at
+			// each wave's exact 2*pi boundary so neither curve ever jumps or resets.
+			sec := now.Sub(origin).Seconds()
+			phaseA = math.Mod(sec*1.45, 2*math.Pi)
+			phaseB = math.Mod(sec*1.12, 2*math.Pi)
+			p.RepaintNext()
+		}
+
+		for i := range samples {
+			u := float64(i) / float64(samples-1)
+			x := r.X + float32(u)*r.W
+			d := (u - 0.5) * 2
+			env := math.Exp(-3.4 * d * d)
+			yA := midY + amp*float32(env*math.Sin(u*4*math.Pi+phaseA)*0.72)
+			yB := midY + amp*float32(env*math.Sin(u*3.5*math.Pi-phaseB+1.15))
+			ptsA[i] = [2]float32{x, yA}
+			ptsB[i] = [2]float32{x, yB}
+		}
+
+		p.StrokePolyline(ptsA[:], 1.3, pal.Stage.Text.Alpha(0.28))
+		p.StrokePolyline(ptsB[:], 1.65, pal.Accent.Foreground.Alpha(0.78))
+
+		cx := r.X + r.W*0.5
+		p.Fill(ui.Rect{X: cx - 2.5, Y: midY - 2.5, W: 5, H: 5}, pal.Accent.Foreground.Alpha(0.88), 2.5)
+	})
+	ui.Effect(func() { store.Palette.Get(); el.Repaint() })
 }
 
 func alignmentView(st *State) {

@@ -3,6 +3,7 @@ package shell
 import (
 	"github.com/azurenigmas/intercut/internal/platform"
 	"github.com/azurenigmas/intercut/internal/ui/components"
+	"github.com/azurenigmas/intercut/internal/ui/motion"
 	"github.com/azurenigmas/intercut/internal/ui/theme"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -28,10 +29,15 @@ func accountDialog(st *State) {
 		return
 	}
 	ui.Dialog(st.accountsOpen, func(panel ui.Element) {
-		panel.Label("平台账号").Style(s.Width(504), s.Gap(theme.Space12), s.Padding(theme.Space20),
+		panel.Label("平台账号").Style(
+			s.Width(504), s.Gap(theme.Space12), s.Padding(theme.Space20),
+			ui.Animate(motion.Dialog),
+			s.Enter(s.Opacity(0), s.Y(theme.Space10), s.Scale(0.96)),
+			s.Exit(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.97)),
 			s.Dynamic(func() s.Attr {
 				return s.Of(s.Background(st.Theme.Palette.Get().Surface.Elevated), s.Radius(st.Theme.Controls.Get().PanelRadius))
-			}))
+			}),
+		)
 		components.DialogTitle(st.Theme, "平台账号")
 		components.Label(st.Theme, "选择平台扫码登录，登录信息仅保存在本机。", theme.TextCaption, true)
 		components.InsetWell(st.Theme, func() {
@@ -110,11 +116,13 @@ func accountRow(st *State, k platform.Kind) {
 		ui.Image(platformIcon(k).SVG()).Style(s.Width(24), s.Height(24))
 		ui.Column().Style(s.Grow(1)).Children(func() {
 			components.Label(st.Theme, name, theme.TextLabel, false)
-			components.Label(st.Theme, status.Get, theme.TextCaption, true)
+			components.Label(st.Theme, status.Get, theme.TextCaption, true).ContentTransition(motion.TextMorph)
 		})
 		ui.Show(saved.Get, func() {
-			components.Button(st.Theme, components.ButtonOptions{Label: "退出 " + name, Text: func() string { return "退出" }, Kind: components.SubtleButton, Size: components.CompactButton, Disabled: busy.Get, OnClick: func() { action = LogoutAccount; confirm.Set(true) }})
-			components.Button(st.Theme, components.ButtonOptions{Label: "重新登录 " + name, Text: func() string { return "重新登录" }, Kind: components.SubtleButton, Size: components.CompactButton, Disabled: busy.Get, OnClick: func() { run(LoginAccount) }})
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08), ui.Animate(motion.Fade), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+				components.Button(st.Theme, components.ButtonOptions{Label: "退出 " + name, Text: func() string { return "退出" }, Kind: components.SubtleButton, Size: components.CompactButton, Disabled: busy.Get, OnClick: func() { action = LogoutAccount; confirm.Set(true) }})
+				components.Button(st.Theme, components.ButtonOptions{Label: "重新登录 " + name, Text: func() string { return "重新登录" }, Kind: components.SubtleButton, Size: components.CompactButton, Disabled: busy.Get, OnClick: func() { run(LoginAccount) }})
+			})
 		})
 		components.Button(st.Theme, components.ButtonOptions{Label: "登录 " + name, Text: func() string {
 			if saved.Get() {

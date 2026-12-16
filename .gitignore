@@ -42,9 +42,10 @@
 *.jsonl
 *.log
 
-# Design exports. Runtime artwork lives in resources/ and internal/ui/.
+# Design exports and staged platform runtime bundles.
 /design/Intercut-Icons*/
 /design/Intercut-Icons*.zip
+/resources/windows-amd64/
 
 # Credentials and local tooling
 .env

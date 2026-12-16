@@ -17,10 +17,21 @@ import (
 const (
 	Quick    = 90 * time.Millisecond
 	Normal   = 220 * time.Millisecond
-	Aperture = 320 * time.Millisecond
+	StageOut = 240 * time.Millisecond
+	Aperture = 340 * time.Millisecond
 	Theme    = 340 * time.Millisecond
 	Panel    = 420 * time.Millisecond
 	Scene    = Panel
+)
+
+// StageEase gives home <-> stage transitions an immediate, responsive launch
+// followed by a silky deceleration in BOTH directions (never reversed into Ease-In).
+var StageEase = ui.CubicBezier(0.22, 1.0, 0.36, 1.0)
+
+// Directional animations for entering and leaving the Stage with zero dead zone.
+var (
+	StageEnter = ui.Animation{Duration: Aperture, Ease: StageEase}
+	StageExit  = ui.Animation{Duration: StageOut, Ease: StageEase}
 )
 
 const (
@@ -200,10 +211,15 @@ var (
 		ExitDuration: 140 * time.Millisecond,
 	}
 
-	// StageAperture tracks the same easing as Reveal without restyling per frame.
-	StageAperture = &ui.Transition{
-		Animation: ui.Animation{Duration: Aperture, Ease: ui.EaseInOut},
-		ClipInset: true,
+	// Dialog animates modal sheets (platform accounts, QR scan) with crisp
+	// GPU scale/lift and synchronized backdrop fade.
+	Dialog = &ui.Transition{
+		Animation:    Glide(Normal),
+		Colors:       true,
+		Opacity:      true,
+		Pose:         true,
+		ExitDuration: 150 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
 	}
 
 	// TrackExpand animates only the vertical height of the hovered program timeline.

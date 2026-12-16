@@ -104,9 +104,8 @@ var svgSources = map[Name]string{
 	// The 24-unit gear geometry from MyGo examples/tabs/icons.go, kept as SVG.
 	Gear: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M18 10.4L22 10.4L22 13.6L18 13.6ZM17.374 15.111L20.202 17.94L17.94 20.202L15.111 17.374ZM13.6 18L13.6 22L10.4 22L10.4 18ZM8.889 17.374L6.06 20.202L3.798 17.94L6.626 15.111ZM6 13.6L2 13.6L2 10.4L6 10.4ZM6.626 8.889L3.798 6.06L6.06 3.798L8.889 6.626ZM10.4 6L10.4 2L13.6 2L13.6 6ZM15.111 6.626L17.94 3.798L20.202 6.06L17.374 8.889Z"/><circle cx="12" cy="12" r="5.35" fill="none" stroke="currentColor" stroke-width="4.3"/></svg>`,
 
-	// Intercut original geometric mark: two angled interlocking broadcast
-	// stream bars meeting along a crisp diagonal cut.
-	BrandMark: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M14.2 4.5 9.8 19.5"/><path d="M7 9.5h2.2"/><path d="M14.8 14.5H17"/></svg>`,
+	// Intercut geometric mark: two interlocking brackets split by a diagonal cut.
+	BrandMark: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5H7.5A3.5 3.5 0 0 0 4 8.5v7A3.5 3.5 0 0 0 7.5 19H10.6"/><path d="M9.8 19h6.7a3.5 3.5 0 0 0 3.5-3.5v-7A3.5 3.5 0 0 0 16.5 5h-3.1"/><path d="M14.2 5 9.8 19"/></svg>`,
 
 	Activity: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
 

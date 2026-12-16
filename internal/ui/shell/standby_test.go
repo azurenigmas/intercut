@@ -262,3 +262,41 @@ func TestStandbyLibraryPrecedesGroup(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestExitStageNoSignalLostFlash(t *testing.T) {
+	for _, withDock := range []bool{false, true} {
+		name := "dock-closed"
+		if withDock {
+			name = "dock-open"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, tt := standbyTester(1280, 720, false)
+			if withDock {
+				click(t, tt, "展开导播舱")
+				tt.Advance(time.Second)
+				if !tt.HasText("待机中") {
+					t.Fatalf("standby mark missing with dock open: %q", tt.Texts())
+				}
+			}
+			click(t, tt, "返回首页")
+			for step := range 32 {
+				tt.Advance(20 * time.Millisecond)
+				if tt.HasText("信号中断") {
+					t.Fatalf("exit flashed 信号中断 at step %d: %q", step, tt.Texts())
+				}
+			}
+			if st.Page.Peek() != Home {
+				t.Fatalf("did not return to Home: %v", st.Page.Peek())
+			}
+			if !withDock {
+				click(t, tt, welcomeAction)
+				tt.Advance(96 * time.Millisecond)
+				standbyPreview(t, tt, "stage-enter-mid")
+				tt.Advance(time.Second)
+			}
+			if u := tt.Untracked(); len(u) > 0 {
+				t.Fatal(u)
+			}
+		})
+	}
+}

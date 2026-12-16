@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,7 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 			Theme: theme.DefaultSettings(), Workspace: ws, Roster: roster, Clipboard: true,
 			Configure: func(st *shell.State) {
 				st.Accounts = &desktopAccounts{host: func() *mygo.Window { return win }, update: func(fn func()) { win.Update(fn) }}
+				st.Updater = newDesktopUpdater(func(fn func()) { win.Update(fn) })
 				st.Save = func(ws config.Workspace) error { return config.Save(path, ws) }
 				st.Apply = func(ws config.Workspace) {
 					if session != nil {
@@ -109,12 +111,23 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 	return err
 }
 
+func findTool(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	bundled := filepath.Join("data", "sidecar", "ffmpeg", name+".exe")
+	if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+		return bundled, nil
+	}
+	return "", fmt.Errorf("未在 PATH 或 data/sidecar/ffmpeg 找到 %s", name)
+}
+
 func desktopLiveOptions() (live.Options, error) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
+	ffmpeg, err := findTool("ffmpeg")
 	if err != nil {
 		return live.Options{}, fmt.Errorf("找不到 FFmpeg：%w", err)
 	}
-	ffprobe, err := exec.LookPath("ffprobe")
+	ffprobe, err := findTool("ffprobe")
 	if err != nil {
 		return live.Options{}, fmt.Errorf("找不到 FFprobe：%w", err)
 	}

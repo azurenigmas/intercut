@@ -154,15 +154,15 @@ func guideView(st *State) {
 			}
 		}
 
-		// Studio atmosphere backdrop: warm obsidian radial stage + subtle top accent wash.
+		// Studio onboarding layer shares the single root radial backdrop so
+		// opening/closing never causes brightness shifts or duplicate gradients.
 		root := ui.Box().Style(
 			fullArea,
 			ui.Animate(motion.StageView),
-			s.Enter(s.Opacity(0)),
-			s.Exit(s.Opacity(0)),
+			s.Enter(s.Opacity(0), s.Scale(0.985)),
+			s.Exit(s.Opacity(0), s.Scale(0.985)),
 		)
 		root.Children(func() {
-			sceneBackdrop(st, false, true)
 			compactH := func() bool { return st.ViewportHeight.Get() < 560 }
 			ui.Column().Style(
 				fullArea, s.Align(s.Center), s.Justify(s.Center),
@@ -235,7 +235,9 @@ func guideView(st *State) {
 					ui.DynamicOn(index, func(i int) {
 						ui.Column().Style(
 							s.Width(s.Fill), s.Gap(theme.Space04), s.Align(s.Center),
-							ui.Animate(motion.PageContent), s.Enter(s.Opacity(0), s.Y(theme.Space06)),
+							ui.Animate(motion.PageContent),
+							s.Enter(s.Opacity(0), s.Y(theme.Space06)),
+							s.Exit(s.Opacity(0), s.Y(-theme.Space04)),
 						).Children(func() {
 							ui.Text(guideSteps[i].title).Style(
 								s.SingleLine(true), s.FontWeight(s.Semibold),
@@ -265,32 +267,39 @@ func guideView(st *State) {
 						components.ElevatedCard(st.Theme, func() {
 							ui.Box().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 								ui.DynamicOn(index, func(i int) {
-									switch i {
-									case 0, 1:
-										t.pick(i)
-									case 2:
-										// Read and validate the silent clip during the preceding step.
-										t.sample = sync.OnceValue(trialFrames)
-										go t.sample()
-										t.signatureStage(advance)
-									case 3:
-										t.preview()
-									case 4:
-										t.controls()
-									case 5:
-										ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
-											for _, r := range t.rooms[:2] {
-												pref := ui.NewSignal(config.Normal)
-												line(func() {
-													sourceAvatar(t.demo, t.demo.preset(r), trialAvatar(r.ID))
-													components.Label(t.demo.Theme, r.Name, theme.TextSmall, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-													preferenceSelector(t.demo.Theme, r.Name, pref.Get, func(p config.Preference) error { pref.Set(p); return nil }).Style(s.Width(s.Percent(54)))
-												})
-											}
-										})
-									case 6:
-										t.nonMatchPreview()
-									}
+									ui.Box().Style(
+										s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+										ui.Animate(motion.PageContent),
+										s.Enter(s.Opacity(0), s.Y(theme.Space08)),
+										s.Exit(s.Opacity(0), s.Y(-theme.Space06)),
+									).Children(func() {
+										switch i {
+										case 0, 1:
+											t.pick(i)
+										case 2:
+											// Read and validate the silent clip during the preceding step.
+											t.sample = sync.OnceValue(trialFrames)
+											go t.sample()
+											t.signatureStage(advance)
+										case 3:
+											t.preview()
+										case 4:
+											t.controls()
+										case 5:
+											ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
+												for _, r := range t.rooms[:2] {
+													pref := ui.NewSignal(config.Normal)
+													line(func() {
+														sourceAvatar(t.demo, t.demo.preset(r), trialAvatar(r.ID))
+														components.Label(t.demo.Theme, r.Name, theme.TextSmall, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+														preferenceSelector(t.demo.Theme, r.Name, pref.Get, func(p config.Preference) error { pref.Set(p); return nil }).Style(s.Width(s.Percent(54)))
+													})
+												}
+											})
+										case 6:
+											t.nonMatchPreview()
+										}
+									})
 								})
 							})
 						}).Style(
@@ -574,7 +583,7 @@ func (t *guideTrial) preview() {
 		cancel = c.After(interval-now.Sub(start)%interval, next)
 	}
 	ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(_, _ bool) { next(); ui.OnCleanup(func() { cancel() }) })
-	progress := motion.Reveal(func() bool { return d.Page.Get() == Stage }, motion.Aperture)
+	progress := motion.DirectionalReveal(func() bool { return d.Page.Get() == Stage }, motion.StageEnter, motion.StageExit)
 	ui.OnFrame(func(ui.Frame) bool { d.Page.Set(Stage); return false })
 
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {

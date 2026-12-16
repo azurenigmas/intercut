@@ -95,8 +95,6 @@ func directorDock(ctx context.Context, st *State) {
 			)
 
 		panel.Children(func() {
-			components.DockAmbientGlow(st.StageTheme)
-
 			// Three flat peer views: 0 = 我的主播, 1 = 在线主播, 2 = 主播组.
 			view := ui.NewSignal(0)
 			linkOpen := ui.NewSignal(false)
@@ -246,24 +244,31 @@ func directorDock(ctx context.Context, st *State) {
 
 			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
 				ui.DynamicOn(view.Get, func(i int) {
-					switch i {
-					case 2:
-						ui.Show(func() bool { return len(st.Workspace.Get().Groups) > 0 }, func() {
-							dockScrollPage(st.StageTheme, func() { quickGroups(st, presence, func() { view.Set(0) }) })
-						}, func() {
-							ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								components.EmptyState(st.StageTheme, components.EmptyStateOptions{
-									Icon:        icons.Folder,
-									Title:       func() string { return "暂无主播组" },
-									ActionLabel: func() string { return "前往偏好建组" },
-									OnAction:    func() { st.setPage(Preferences) },
+					ui.Box().Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						ui.Animate(motion.PageContent),
+						s.Enter(s.Opacity(0), s.Y(theme.Space06)),
+						s.Exit(s.Opacity(0)),
+					).Children(func() {
+						switch i {
+						case 2:
+							ui.Show(func() bool { return len(st.Workspace.Get().Groups) > 0 }, func() {
+								dockScrollPage(st.StageTheme, func() { quickGroups(st, presence, func() { view.Set(0) }) })
+							}, func() {
+								ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+									components.EmptyState(st.StageTheme, components.EmptyStateOptions{
+										Icon:        icons.Folder,
+										Title:       func() string { return "暂无主播组" },
+										ActionLabel: func() string { return "前往偏好建组" },
+										OnAction:    func() { st.setPage(Preferences) },
+									})
 								})
 							})
-						})
-					default:
-						page := pages[i]
-						dockRosterView(st, presence, page, i == 1, system, func() { view.Set(1) })
-					}
+						default:
+							page := pages[i]
+							dockRosterView(st, presence, page, i == 1, system, func() { view.Set(1) })
+						}
+					})
 				})
 			})
 		})
@@ -401,9 +406,43 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 
 	renderUtilityRow := func() {
 		ui.Show(showUtilityRow, func() {
-			ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, theme.Space02)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, theme.Space04)).Children(func() {
 				ui.Show(showFilter, func() {
 					components.SoftPills(st.StageTheme, page.filter, "平台", items, nil)
+				}, func() {
+					// Keep the left side visually anchored with a quiet live-status
+					// summary when favorites belong to a single platform.
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
+						components.LiveDot(st.StageTheme, func() bool { return len(liveKeys()) > 0 }, func() s.Color {
+							p := st.StageTheme.Palette.Get()
+							if len(liveKeys()) > 0 {
+								return p.Status.Success.Foreground
+							}
+							return p.Stage.Muted
+						})
+						components.Label(st.StageTheme, func() string {
+							list := rooms.Get()
+							total := len(list)
+							if anyChecking() {
+								return fmt.Sprintf("检测开播 · %d 位收藏", total)
+							}
+							live := len(liveKeys())
+							joined := 0
+							ws := st.Workspace.Get()
+							for _, r := range list {
+								if _, ok := findSource(ws.Casters, casterKey(r)); ok {
+									joined++
+								}
+							}
+							if live > 0 {
+								return fmt.Sprintf("可加入 %d · 共 %d 位收藏", live, total)
+							}
+							if joined > 0 {
+								return fmt.Sprintf("已在播 %d · 共 %d 位收藏", joined, total)
+							}
+							return fmt.Sprintf("共 %d 位收藏", total)
+						}, theme.TextCaption, true).Style(s.FontFeatures("tnum")).ContentTransition(motion.TextMorph)
+					})
 				})
 				spacer()
 				refreshPresence(st, presence)

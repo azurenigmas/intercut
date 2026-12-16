@@ -179,14 +179,16 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 				if c.Preferences().ReduceMotion {
 					return s.Transform{}
 				}
-				t := theme.Space16*intensity.Get() - theme.Space32*(1-scene.Visibility())
+				depart := 1 - scene.Visibility()
+				t := theme.Space16*intensity.Get() - theme.Space32*1.45*depart
+				sc := 1 + 0.05*depart
 				switch side {
 				case Right:
-					return s.Transform{X: -t}
+					return s.Transform{X: -t, Scale: sc}
 				case Bottom:
-					return s.Transform{Y: -t * .6}
+					return s.Transform{Y: -t * .65, Scale: sc}
 				default:
-					return s.Transform{X: t}
+					return s.Transform{X: t, Scale: sc}
 				}
 			})).Draw(func(p *ui.Painter, r ui.Rect) {
 			h := intensity.Peek()

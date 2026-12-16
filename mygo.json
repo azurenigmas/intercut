@@ -2,6 +2,14 @@
   "name": "Intercut",
   "slug": "intercut",
   "identifier": "com.azurenigmas.intercut",
+  "version": "0.1.0",
+  "publisher": "Azurenigmas",
+  "license": "MIT",
   "icon": "resources/icon.png",
-  "main": "./cmd/intercut"
+  "main": "./cmd/intercut",
+  "out": "dist/release",
+  "updates": {
+    "publicKey": "/M4fOx3X8ZxdlV+6An/vP2ELE9/jYcsHG3aLV6aDr/Q=",
+    "github": "azurenigmas/intercut"
+  }
 }

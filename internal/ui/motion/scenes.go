@@ -65,8 +65,8 @@ func IntroWhen(ready func() bool) (ink, fields *ui.Memo[float32]) {
 	return ink, fields
 }
 
-// Reveal keeps a single reversible playhead for the whole scene. A second
-// click during a return continues from the current frame.
+// Reveal keeps a single reversible playhead for symmetric transitions (such as
+// the three-sector curtain). A second click during a return continues smoothly.
 func Reveal(on func() bool, duration time.Duration) *ui.Memo[float32] {
 	t := ui.NewTimeline(ui.TimelineOptions{Paused: true})
 	v := t.Tween(ui.Tween{From: 0, To: 1, Duration: duration, Ease: ui.EaseInOut})
@@ -75,6 +75,20 @@ func Reveal(on func() bool, duration time.Duration) *ui.Memo[float32] {
 			t.Play()
 		} else {
 			t.Reverse()
+		}
+	})
+	return v
+}
+
+// DirectionalReveal animates 0 <-> 1 using independent Ease-Out curves on both
+// enter and exit so returning starts moving on frame 1 with zero ease-in lag.
+func DirectionalReveal(on func() bool, enter, exit ui.Animation) *ui.Animated {
+	v := ui.NewAnimated(0, enter)
+	ui.Watch(on, func(next, _ bool) {
+		if next {
+			v.Animate(1, enter)
+		} else {
+			v.Animate(0, exit)
 		}
 	})
 	return v

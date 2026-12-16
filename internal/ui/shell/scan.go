@@ -4,6 +4,7 @@ import (
 	"github.com/azurenigmas/intercut/internal/platform"
 	"github.com/azurenigmas/intercut/internal/ui/components"
 	"github.com/azurenigmas/intercut/internal/ui/icons"
+	"github.com/azurenigmas/intercut/internal/ui/motion"
 	"github.com/azurenigmas/intercut/internal/ui/theme"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -46,10 +47,15 @@ func scanDialog(st *State, k platform.Kind, service ScanService, attempt *ui.Sig
 		if err != nil {
 			state.Set(ScanState{Message: "暂时无法加载，请使用网页登录"})
 		}
-		panel.Label(name+"扫码登录").Style(s.Width(360), s.Padding(theme.Space20), s.Align(s.Center), s.Gap(theme.Space12),
+		panel.Label(name+"扫码登录").Style(
+			s.Width(360), s.Padding(theme.Space20), s.Align(s.Center), s.Gap(theme.Space12),
+			ui.Animate(motion.Dialog),
+			s.Enter(s.Opacity(0), s.Y(theme.Space10), s.Scale(0.96)),
+			s.Exit(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.97)),
 			s.Dynamic(func() s.Attr {
 				return s.Of(s.Background(st.Theme.Palette.Get().Surface.Elevated), s.Radius(st.Theme.Controls.Get().PanelRadius))
-			}))
+			}),
+		)
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
 			ui.Image(platformIcon(k).SVG()).Style(s.Width(24), s.Height(24))
 			components.DialogTitle(st.Theme, name+"扫码登录")

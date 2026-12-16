@@ -19,7 +19,6 @@ func welcomeView(st *State, viewport func() ui.Size, nav navigation) {
 	c := ui.Current()
 	ink, fields := motion.IntroWhen(func() bool { return st.guide.Get() < 0 })
 	home := func() bool { return st.Page.Get() == Home }
-	sceneBackdrop(st, false, false)
 	scene := components.NewSectorScene(st.Theme, home, nav.expand.Get, fields.Get, nav.homeOpacity)
 	for _, entry := range []struct {
 		side  components.Sector
@@ -42,7 +41,11 @@ func welcomeView(st *State, viewport func() ui.Size, nav navigation) {
 				if c.Preferences().ReduceMotion {
 					return s.Transform{}
 				}
-				return s.Transform{Scale: 1 - .08*min(1, nav.stage.Get()*2)}
+				d := min(1, nav.stage.Get()*1.25)
+				return s.Transform{
+					Scale: 1 + 0.06*d,
+					Y:     -4 * d,
+				}
 			}))
 	})
 }

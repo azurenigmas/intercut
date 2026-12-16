@@ -38,15 +38,20 @@ func colorRim(st *State, radius float32, key func() string) {
 }
 
 func cornerMarks(p *ui.Painter, r ui.Rect, length float32, color s.Color) {
+	cornerMarksWeighted(p, r, length, 1, color)
+}
+
+func cornerMarksWeighted(p *ui.Painter, r ui.Rect, length, stroke float32, color s.Color) {
+	inset := stroke * 0.5
 	for i := range 4 {
-		x, y, sx, sy := r.X+.5, r.Y+.5, float32(1), float32(1)
+		x, y, sx, sy := r.X+inset, r.Y+inset, float32(1), float32(1)
 		if i%2 != 0 {
-			x, sx = r.X+r.W-.5, -1
+			x, sx = r.X+r.W-inset, -1
 		}
 		if i/2 != 0 {
-			y, sy = r.Y+r.H-.5, -1
+			y, sy = r.Y+r.H-inset, -1
 		}
-		p.Line(x, y, x+sx*length, y, 1, color)
-		p.Line(x, y, x, y+sy*length, 1, color)
+		p.Line(x, y, x+sx*length, y, stroke, color)
+		p.Line(x, y, x, y+sy*length, stroke, color)
 	}
 }

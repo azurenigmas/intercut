@@ -35,9 +35,26 @@ func visibleControls(st *State) bool {
 }
 
 func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav navigation) {
+	c := ui.Current()
 	ready := func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= 1 }
+	// Freeze the stage's dock state while exiting so closing to Home never
+	// swaps standby content mid-transition.
+	dockOnStage := ui.NewSignal(false)
+	ui.Watch(func() bool {
+		if st.Page.Get() == Stage {
+			return st.InspectorOpen.Get()
+		}
+		return dockOnStage.Peek()
+	}, func(open, _ bool) { dockOnStage.Set(open) })
+
 	stageAperture(st, viewport, nav.stage, func() {
-		ui.Row().PassThrough(true).Style(fullArea, s.Background(func() s.Color { return st.StageTheme.Palette.Get().Stage.Canvas })).Children(func() {
+		liveStage := func() bool { return st.FullScreen.Get() || st.phase() == phaseLive }
+		ui.Row().PassThrough(true).Style(fullArea, s.Background(func() s.Color {
+			if liveStage() {
+				return st.StageTheme.Palette.Get().Stage.Canvas
+			}
+			return s.Transparent
+		})).Children(func() {
 			ui.Box().Label("节目画面").PassThrough(func() bool { return !ready() }).Style(s.Dynamic(func() s.Attr {
 				if st.FullScreen.Get() && !st.fullExitShown.Get() {
 					return s.Cursor(s.CursorNone)
@@ -48,7 +65,7 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 					st.fullscreen(!st.FullScreen.Peek())
 				}
 			}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Show(func() bool { return st.FullScreen.Get() || st.phase() == phaseLive }, func() {
+				ui.Show(liveStage, func() {
 					ui.Image(st.bitmap).Fit(ui.Contain).PassThrough(true).Style(
 						s.Width(s.Fill), s.Height(s.Fill),
 						ui.Animate(motion.Fade), s.Enter(s.Opacity(0)),
@@ -56,16 +73,28 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 					cameraLayer(st)
 				}, func() {
 					ui.Show(func() bool { return nav.stage.Get() > 0 }, func() {
-						sceneBackdrop(st, true, false)
-						ui.Box().PassThrough(true).Style(fullArea, s.Align(s.Center), s.Justify(s.Center), ui.LiveOpacity(func() float32 { return max(0, (nav.stage.Get()-.4)/.6) })).Children(func() { standbyMonitor(ctx, st) })
+						ui.Box().PassThrough(true).Style(
+							fullArea, s.Align(s.Center), s.Justify(s.Center),
+							ui.LivePose(func() s.Transform {
+								if c.Preferences().ReduceMotion {
+									return s.Transform{}
+								}
+								t := nav.stage.Get()
+								return s.Transform{
+									Scale: 0.96 + 0.04*t,
+									Y:     8 * (1 - t),
+								}
+							}),
+						).Children(func() { standbyMonitor(ctx, st, dockOnStage.Get) })
 					})
 				})
 				ui.Show(func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= .9 && !st.FullScreen.Get() }, func() { stageView(st, ready) })
 				ui.Show(func() bool { return st.FullScreen.Get() && st.fullExitShown.Get() }, func() { fullscreenExitControl(st) })
 			})
-			// MyGo Gallery panel pattern: a single animated width drives all video chrome.
+			// MyGo Gallery panel pattern: freeze spacer width while exiting Stage
+			// so leaving with an open dock never triggers per-frame flexbox relayout.
 			ui.Box().PassThrough(true).Hidden(st.FullScreen.Get).Style(s.NoShrink(true), ui.Animate(motion.Drawer), s.Width(func() s.Length {
-				if st.InspectorOpen.Get() {
+				if dockOnStage.Get() {
 					return s.Px(dockWidth(st) + 2*theme.Space16)
 				}
 				return s.Px(0)
@@ -75,8 +104,9 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 	})
 }
 
-// Home, standby and onboarding share the same radial background.
-func sceneBackdrop(st *State, dragTint, guideGlow bool) {
+// Home, standby and onboarding share the exact same full-window radial backdrop
+// so switching pages or opening the dock never produces brightness shifts or seams.
+func sceneBackdrop(st *State, dragTint bool) {
 	bg := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
 		pal := st.Theme.Palette.Peek()
 		center := pal.Surface.Stage
@@ -84,21 +114,12 @@ func sceneBackdrop(st *State, dragTint, guideGlow bool) {
 			center = center.Mix(pal.Accent.Foreground, 0.14)
 		}
 		p.FillRadialGradient(r, ui.RadialGradient{
+			Oklab: true,
 			Stops: []ui.GradientStop{
 				{Color: center, At: 0},
 				{Color: pal.Surface.VideoWell, At: 1},
 			},
 		}, 0)
-		if guideGlow {
-			glow := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H * 0.55}
-			p.FillRadialGradient(glow, ui.RadialGradient{
-				Center: ui.Point{X: 0.5, Y: 0.08},
-				Stops: []ui.GradientStop{
-					{Color: pal.Accent.Foreground.Alpha(0.08), At: 0},
-					{Color: s.Transparent, At: 1},
-				},
-			}, 0)
-		}
 	})
 	ui.Effect(func() {
 		st.Theme.Palette.Get()
@@ -143,7 +164,7 @@ func stageView(st *State, ready func() bool) {
 			s.Align(s.Center),
 			s.Gap(theme.Space08),
 			ui.Animate(motion.DepthOverlay),
-			s.Enter(s.Opacity(0), s.Y(-theme.Space06)),
+			s.Enter(s.Opacity(0), s.Y(-theme.Space12), s.Scale(0.95)),
 			s.Exit(s.Opacity(0)),
 		).Children(func() {
 			topBar.Pane(components.IconButton(st.StageTheme, components.IconButtonOptions{

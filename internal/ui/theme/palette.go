@@ -151,8 +151,8 @@ type StageColors struct {
 
 const (
 	StageFrostOpacity float32 = 0.88
-	StageGlassTint    float32 = 0.36
-	StageControlTint  float32 = 0.28
+	StageGlassTint    float32 = 0.78
+	StageControlTint  float32 = 0.68
 )
 
 // Palette is the complete resolved semantic color sheet for one appearance and

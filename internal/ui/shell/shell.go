@@ -192,6 +192,9 @@ func View(st *State) {
 	importToasts(st, viewport)
 	accountDialog(st)
 	root.Children(func() {
+		// Single shared full-window radial backdrop for Home, Stage standby,
+		// and Onboarding so transitions never stack or repaint duplicate backdrops.
+		sceneBackdrop(st, true)
 		ui.Box().PassThrough(true).Style(fullArea).Hidden(func() bool { return nav.stage.Get() == 1 || st.guide.Get() >= 0 }).Children(func() {
 			welcomeView(st, viewport, nav)
 		})

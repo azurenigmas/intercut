@@ -137,7 +137,9 @@ func sections(ctx context.Context, st *State, nav navigation) {
 	c := ui.Current()
 	for _, page := range []Page{Settings, Preferences, About} {
 		label := [...]string{Settings: "设置", Preferences: "偏好", About: "关于"}[page]
-		ui.Show(func() bool { return st.Page.Get() == page && nav.expand.Get() >= motion.SectionEntry }, func() {
+		ui.Show(func() bool {
+			return st.guide.Get() < 0 && st.Page.Get() == page && nav.expand.Get() >= motion.SectionEntry
+		}, func() {
 			ui.Column().Style(fullArea, s.Top(belowCaption(c)), s.Align(s.Center), s.Gap(theme.Space16), s.Padding(0, theme.Space20),
 				ui.Animate(motion.PageContent), s.Enter(s.Y(theme.Space16), s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
 				width := theme.DefaultLayout.SettingsMaxWidth
@@ -168,6 +170,9 @@ func sections(ctx context.Context, st *State, nav navigation) {
 								})
 							})
 						}
+						if st.Updater != nil {
+							updateSettings(ctx, st)
+						}
 						appearanceSettings(st)
 						components.SectionHeader(st.Theme, "播放与导入", "")
 						systemSettings(st)
@@ -188,7 +193,12 @@ func scrollPageAt(store *theme.Store, pos *ui.ScrollState, body func()) {
 	components.ScrollFadeEdge(store, true, false, theme.Space16)
 }
 
-func buildVersion() string {
+func buildVersion(st *State) string {
+	if st != nil && st.Updater != nil {
+		if v := formatVersionTag(st.Updater.CurrentVersion()); v != "" {
+			return v
+		}
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if v := info.Main.Version; v != "" && v != "(devel)" {
 			return v
@@ -250,7 +260,7 @@ func aboutView(st *State) {
 				components.Wordmark(st.Theme, ink).Style(s.Width(240), s.AspectRatio(signatureAspect))
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
 					components.Label(st.Theme, "多源智能交叉剪辑观赛播放器", theme.TextBody, false).Style(s.FontWeight(s.Medium))
-					components.BadgeButton(st.Theme, "版本信息", buildVersion(), components.BadgeAccent, tapVersion)
+					components.BadgeButton(st.Theme, "版本信息", buildVersion(st), components.BadgeAccent, tapVersion)
 				})
 				ui.Text("将虎牙、斗鱼、抖音与 B 站的多路二路解说在本地完成时轴同步、语音切句与响度平衡，合成为一路连贯自然的“你一句、我一句”沉浸观赛体验。").Style(
 					s.MaxWidth(468),
