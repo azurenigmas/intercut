@@ -1,0 +1,31 @@
+name: Go checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare FFmpeg
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            choco install ffmpeg -y --no-progress
+          fi
+          ffmpeg -version
+          ffprobe -version
+      - run: python scripts/gen-winres.py
+      - run: bash scripts/check.sh

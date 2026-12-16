@@ -1,0 +1,7 @@
+{
+  "name": "Intercut",
+  "slug": "intercut",
+  "identifier": "com.azurenigmas.intercut",
+  "icon": "resources/icon.png",
+  "main": "./cmd/intercut"
+}

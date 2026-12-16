@@ -1,0 +1,347 @@
+package shell
+
+import (
+	"context"
+	"image"
+	"maps"
+	"slices"
+
+	"github.com/azurenigmas/intercut/internal/config"
+	"github.com/azurenigmas/intercut/internal/content"
+	"github.com/azurenigmas/intercut/internal/live"
+	"github.com/azurenigmas/intercut/internal/platform"
+	"github.com/azurenigmas/intercut/internal/ui/theme"
+	"github.com/egoist/mygo/ui"
+)
+
+type Page uint8
+
+const (
+	Home Page = iota
+	Stage
+	Settings
+	Preferences
+	About
+	Specimen
+)
+
+// DelayOptions maps the segmented control to the three lookahead tiers.
+var DelayOptions = [...]int{12, 30, 60}
+
+type State struct {
+	activeCount     *ui.Memo[int]
+	exclusiveRoom   *ui.Memo[string]
+	currentPhase    *ui.Memo[monitorPhase]
+	rooms           []config.Caster
+	Accounts        AccountService
+	accountsOpen    *ui.Signal[bool]
+	firstGuide      bool
+	guide           *ui.Signal[int]
+	diagnostics     *ui.Signal[bool]
+	cancelPasteHint func()
+	pasteHint       *ui.Signal[string]
+
+	FullScreen     *ui.Signal[bool]
+	fullExitShown  *ui.Signal[bool]
+	fullExitHover  *ui.Signal[bool]
+	SetFullScreen  func(bool)
+	DelayOpen      *ui.Signal[bool]
+	QualityOpen    *ui.Signal[bool]
+	CheckRoom      func(context.Context, platform.Source) platform.Presence
+	Theme          *theme.Store
+	StageTheme     *theme.Store
+	Page           *ui.Signal[Page]
+	InspectorOpen  *ui.Signal[bool]
+	ViewportWidth  *ui.Signal[int]
+	ViewportHeight *ui.Signal[int]
+
+	VisualMode     *ui.Signal[int]
+	DelayIndex     *ui.Signal[int]
+	PreviewLive    *ui.Signal[bool]
+	Muted          *ui.Signal[bool]
+	ClipboardWatch *ui.Signal[bool]
+	AutoDock       *ui.Signal[bool]
+	CutFlash       *ui.Signal[bool]
+	Monitor        *ui.Signal[live.ProgramMonitor]
+	dragOver       *ui.Signal[bool]
+	dropColor      *ui.Signal[string]
+	dropAt         *ui.Signal[ui.Point]
+	idle           *ui.Signal[bool]
+	pointer        ui.Point
+	sourceHues     *ui.Memo[map[string]int]
+	inputBusy      *ui.Signal[bool]
+	SpecimenCount  *ui.Signal[int]
+	ActiveTab      *ui.Signal[int]
+	pipCorner      *ui.Signal[int]
+
+	Workspace     *ui.Signal[config.Workspace]
+	Status        *ui.Signal[[]live.Status]
+	PlayingSource *ui.Signal[string]
+	Problem       *ui.Signal[string]
+	Roster        []Preset
+	Save          func(config.Workspace) error
+	Refresh       func()
+	Apply         func(config.Workspace)
+	Playback      func(on, muted bool)
+	ScanClipboard func()
+	DragPoint     func() ui.Point
+	sortOrder     *ui.Signal[[]string]
+
+	bitmap        *ui.Bitmap
+	cameraBitmap  *ui.Bitmap
+	camera        *ui.Signal[cameraView]
+	cameraView    ui.Element
+	hasPicture    *ui.Signal[bool]
+	clipboardText *ui.Signal[string]
+	offer         *ui.Signal[importOffer]
+	importFlight  *ui.Signal[string]
+	linkInput     *ui.Signal[string]
+	linkPending   bool
+	dismissed     map[string]bool
+}
+
+const TabStage = 0
+
+type cameraView struct {
+	source  string
+	region  ui.Rect
+	missing bool
+}
+
+func NewState(initial theme.Settings, workspace config.Workspace) *State {
+	workspace.Normalize()
+	syncLibrary(&workspace)
+	prefs := workspace.Interface
+	if prefs != nil {
+		initial.Accent = theme.Accent(prefs.Accent)
+		initial.UIFontSize = prefs.FontSize
+	}
+	mode := 0
+	if workspace.Settings.VisualMode == config.ModePiP {
+		mode = 1
+	}
+	delay := 2
+	for i, seconds := range DelayOptions {
+		if seconds == workspace.Settings.BufferSeconds {
+			delay = i
+		}
+	}
+	blank := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	appearance := theme.NewStore(initial)
+	st := &State{
+		accountsOpen: ui.NewSignal(false),
+		guide:        ui.NewSignal(-1), diagnostics: ui.NewSignal(prefs != nil && prefs.Diagnostics), pasteHint: ui.NewSignal(""),
+		FullScreen:     ui.NewSignal(false),
+		fullExitShown:  ui.NewSignal(false),
+		fullExitHover:  ui.NewSignal(false),
+		DelayOpen:      ui.NewSignal(false),
+		QualityOpen:    ui.NewSignal(false),
+		sortOrder:      ui.NewSignalFunc([]string(nil), nil),
+		Theme:          appearance,
+		StageTheme:     appearance.ForStage(),
+		Page:           ui.NewSignal(Home),
+		InspectorOpen:  ui.NewSignal(false),
+		ViewportWidth:  ui.NewSignal(1280),
+		ViewportHeight: ui.NewSignal(800),
+		VisualMode:     ui.NewSignal(mode),
+		DelayIndex:     ui.NewSignal(delay),
+		PreviewLive:    ui.NewSignal(true),
+		Muted:          ui.NewSignal(true),
+		ClipboardWatch: ui.NewSignal(prefs == nil || !prefs.ClipboardOff),
+		AutoDock:       ui.NewSignal(prefs == nil || !prefs.HideDock),
+		CutFlash:       ui.NewSignal(!workspace.Settings.HideCutFlash),
+		Monitor:        ui.NewSignalFunc(live.ProgramMonitor{}, sameMonitor),
+		dragOver:       ui.NewSignal(false),
+		dropColor:      ui.NewSignal(""),
+		dropAt:         ui.NewSignal(ui.Point{}),
+		idle:           ui.NewSignal(false),
+		inputBusy:      ui.NewSignal(false),
+		SpecimenCount:  ui.NewSignal(60),
+		ActiveTab:      ui.NewSignal(TabStage),
+		pipCorner:      ui.NewSignal(3), // Default bottom-right safe corner
+		Workspace:      ui.NewSignalFunc(workspace, nil),
+		Status:         ui.NewSignalFunc([]live.Status(nil), slices.Equal[[]live.Status]),
+		PlayingSource:  ui.NewSignal(""),
+		Problem:        ui.NewSignal(""),
+		bitmap:         ui.NewBitmap(blank),
+		cameraBitmap:   ui.NewBitmap(blank),
+		camera:         ui.NewSignal(cameraView{}),
+		hasPicture:     ui.NewSignal(false),
+		clipboardText:  ui.NewSignal(""),
+		offer:          ui.NewSignal(importOffer{}),
+		importFlight:   ui.NewSignal(""),
+		linkInput:      ui.NewSignal(""),
+		dismissed:      make(map[string]bool),
+	}
+	// Session.Status reports actual readers, not all configured rooms.
+	// An isolated non-match reader is the current direct feed. A non-match
+	// background reader in a healthy pool must never lock the whole dock.
+	st.exclusiveRoom = ui.NewMemo(func() string {
+		statuses := st.Status.Get()
+		if len(statuses) == 1 && !statuses[0].Lost && statuses[0].Content == content.NonMatch {
+			return statuses[0].ID
+		}
+		return ""
+	})
+	st.activeCount = ui.NewMemo(st.countSources)
+	st.currentPhase = ui.NewMemo(st.computePhase)
+	st.sourceHues = ui.NewMemoFunc(func() map[string]int {
+		colors := map[string]int{}
+		used := [len(theme.AllAccents)]bool{}
+		assign := func(key string) int {
+			if v, ok := colors[key]; ok {
+				return v
+			}
+			i := familyIndex(key)
+			for j := range len(used) {
+				k := (i + j) % len(used)
+				if !used[k] {
+					i = k
+					break
+				}
+			}
+			used[i] = true
+			colors[key] = i
+			return i
+		}
+		casters := st.Workspace.Get().Library
+		keys := make([]string, 0, len(casters))
+		for _, v := range casters {
+			keys = append(keys, casterKey(v))
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			assign(key)
+		}
+		for _, v := range casters {
+			colors[v.ID] = colors[casterKey(v)]
+		}
+		for _, v := range st.Roster {
+			assign(v.key)
+		}
+		return colors
+	}, maps.Equal)
+	return st
+}
+
+func (st *State) hue(id string) int {
+	if v, ok := st.sourceHues.Get()[id]; ok {
+		return v
+	}
+	return familyIndex(id)
+}
+
+func (st *State) DelaySeconds() int {
+	idx := st.DelayIndex.Get()
+	if idx < 0 || idx >= len(DelayOptions) {
+		return 60
+	}
+	return DelayOptions[idx]
+}
+
+func (st *State) sourceCount() int    { return st.activeCount.Get() }
+func (st *State) phase() monitorPhase { return st.currentPhase.Get() }
+
+func (st *State) nonMatchOnly() bool { return st.exclusiveRoom.Get() != "" }
+
+func (st *State) countSources() int {
+	if st.nonMatchOnly() {
+		return 1
+	}
+	count := 0
+	for _, caster := range st.Workspace.Get().Casters {
+		if caster.Enabled && !caster.Muted && (caster.URL != "" || caster.SamplePath != "") {
+			count++
+		}
+	}
+	return count
+}
+
+func (st *State) setPage(page Page) {
+	if page != Stage {
+		st.closePaste()
+		st.InspectorOpen.Set(false)
+		st.DelayOpen.Set(false)
+		st.QualityOpen.Set(false)
+		if st.FullScreen.Peek() {
+			st.fullscreen(false)
+		}
+		st.fullExitShown.Set(false)
+		st.fullExitHover.Set(false)
+		if page != Preferences {
+			st.offer.Set(importOffer{})
+		}
+		st.importFlight.Set("")
+	}
+	st.Page.Set(page)
+	if (page == Stage || page == Preferences) && st.ScanClipboard != nil && st.ClipboardWatch.Peek() {
+		st.ScanClipboard()
+	}
+}
+
+func sameMonitor(a, b live.ProgramMonitor) bool {
+	return a.NowMS == b.NowMS && a.Direct == b.Direct && a.AppliedDelay == b.AppliedDelay &&
+		a.MeterReady == b.MeterReady && a.Levels == b.Levels &&
+		slices.Equal(a.History, b.History) && slices.Equal(a.Plan, b.Plan)
+}
+
+// Discard retired inputs from snapshots queued before a workspace edit.
+func (st *State) UpdateMonitor(statuses []live.Status, monitor live.ProgramMonitor) {
+	ws := st.Workspace.Peek()
+	active := make(map[string]bool, len(ws.Casters))
+	for _, c := range ws.Casters {
+		if c.Enabled && !c.Muted {
+			active[c.ID] = true
+		}
+	}
+	current := make([]live.Status, 0, len(statuses))
+	for _, v := range statuses {
+		if active[v.ID] {
+			current = append(current, v)
+		}
+	}
+	st.Status.Set(current)
+	if ui.Untrack(st.nonMatchOnly) {
+		st.DelayOpen.Set(false)
+		if st.Page.Peek() != Preferences {
+			st.offer.Set(importOffer{})
+			st.dragOver.Set(false)
+		}
+	}
+	if len(active) == 0 {
+		monitor = live.ProgramMonitor{}
+	}
+	st.Monitor.Set(monitor)
+}
+
+// Present runs on the window thread, using the output sample clock's two layers.
+func (st *State) Present(p live.Presentation) {
+	if p.Frame.Image == nil {
+		return
+	}
+	valid := false
+	for _, c := range st.Workspace.Peek().Casters {
+		if c.ID == p.Source && c.Enabled && !c.Muted {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return
+	}
+	st.PlayingSource.Set(p.Source)
+	st.bitmap.UpdateYUV(p.Frame.Image)
+	st.hasPicture.Set(true)
+	cv := cameraView{source: p.Source, missing: p.CameraMissing}
+	if cam := p.Camera; cam != nil && cam.Frame.Image != nil {
+		img, crop := cam.Frame.Image, cam.Crop
+		if st.camera.Peek().source != p.Source {
+			st.cameraBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+		}
+		st.cameraBitmap.UpdateYUV(img)
+		w, h := float32(img.Width), float32(img.Height)
+		cv.region = ui.Rect{X: float32(crop.X) * w, Y: float32(crop.Y) * h, W: float32(crop.Width) * w, H: float32(crop.Height) * h}
+	}
+	st.camera.Set(cv)
+	st.cameraView.Repaint()
+}

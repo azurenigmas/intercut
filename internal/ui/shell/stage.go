@@ -1,0 +1,618 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/azurenigmas/intercut/internal/config"
+	"github.com/azurenigmas/intercut/internal/ui/components"
+	"github.com/azurenigmas/intercut/internal/ui/icons"
+	"github.com/azurenigmas/intercut/internal/ui/motion"
+	"github.com/azurenigmas/intercut/internal/ui/theme"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (st *State) fullscreen(on bool) {
+	if on {
+		if st.Page.Peek() != Stage || ui.Untrack(st.phase) != phaseLive {
+			return
+		}
+		st.DelayOpen.Set(false)
+		st.QualityOpen.Set(false)
+	}
+	if st.SetFullScreen != nil {
+		st.SetFullScreen(on)
+	} else {
+		st.FullScreen.Set(on)
+	}
+}
+
+func visibleControls(st *State) bool {
+	return !st.FullScreen.Get() && (!st.idle.Get() || st.phase() != phaseLive || !st.PreviewLive.Get())
+}
+
+func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav navigation) {
+	ready := func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= 1 }
+	stageAperture(st, viewport, nav.stage, func() {
+		ui.Row().PassThrough(true).Style(fullArea, s.Background(func() s.Color { return st.StageTheme.Palette.Get().Stage.Canvas })).Children(func() {
+			ui.Box().Label("节目画面").PassThrough(func() bool { return !ready() }).Style(s.Dynamic(func() s.Attr {
+				if st.FullScreen.Get() && !st.fullExitShown.Get() {
+					return s.Cursor(s.CursorNone)
+				}
+				return s.Cursor(s.CursorDefault)
+			})).OnPointer(func(e ui.PointerEvent) {
+				if e.Button == 0 && e.Kind == ui.PointerPress && e.Clicks == 2 && st.Page.Peek() == Stage {
+					st.fullscreen(!st.FullScreen.Peek())
+				}
+			}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Show(func() bool { return st.FullScreen.Get() || st.phase() == phaseLive }, func() {
+					ui.Image(st.bitmap).Fit(ui.Contain).PassThrough(true).Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						ui.Animate(motion.Fade), s.Enter(s.Opacity(0)),
+					)
+					cameraLayer(st)
+				}, func() {
+					ui.Show(func() bool { return nav.stage.Get() > 0 }, func() {
+						sceneBackdrop(st, true, false)
+						ui.Box().PassThrough(true).Style(fullArea, s.Align(s.Center), s.Justify(s.Center), ui.LiveOpacity(func() float32 { return max(0, (nav.stage.Get()-.4)/.6) })).Children(func() { standbyMonitor(ctx, st) })
+					})
+				})
+				ui.Show(func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= .9 && !st.FullScreen.Get() }, func() { stageView(st, ready) })
+				ui.Show(func() bool { return st.FullScreen.Get() && st.fullExitShown.Get() }, func() { fullscreenExitControl(st) })
+			})
+			// MyGo Gallery panel pattern: a single animated width drives all video chrome.
+			ui.Box().PassThrough(true).Hidden(st.FullScreen.Get).Style(s.NoShrink(true), ui.Animate(motion.Drawer), s.Width(func() s.Length {
+				if st.InspectorOpen.Get() {
+					return s.Px(dockWidth(st) + 2*theme.Space16)
+				}
+				return s.Px(0)
+			}))
+		})
+		ui.Show(func() bool { return ready() && visibleControls(st) }, func() { directorDock(ctx, st) })
+	})
+}
+
+// Home, standby and onboarding share the same radial background.
+func sceneBackdrop(st *State, dragTint, guideGlow bool) {
+	bg := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
+		pal := st.Theme.Palette.Peek()
+		center := pal.Surface.Stage
+		if dragTint && st.dragOver.Peek() {
+			center = center.Mix(pal.Accent.Foreground, 0.14)
+		}
+		p.FillRadialGradient(r, ui.RadialGradient{
+			Stops: []ui.GradientStop{
+				{Color: center, At: 0},
+				{Color: pal.Surface.VideoWell, At: 1},
+			},
+		}, 0)
+		if guideGlow {
+			glow := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H * 0.55}
+			p.FillRadialGradient(glow, ui.RadialGradient{
+				Center: ui.Point{X: 0.5, Y: 0.08},
+				Stops: []ui.GradientStop{
+					{Color: pal.Accent.Foreground.Alpha(0.08), At: 0},
+					{Color: s.Transparent, At: 1},
+				},
+			}, 0)
+		}
+	})
+	ui.Effect(func() {
+		st.Theme.Palette.Get()
+		if dragTint {
+			st.dragOver.Get()
+		}
+		bg.Repaint()
+	})
+}
+
+func stageView(st *State, ready func() bool) {
+	ui.Shortcut(0, ui.KeySpace, func() {
+		if st.Page.Peek() == Stage && !st.FullScreen.Peek() && !st.InspectorOpen.Peek() && ui.Untrack(st.phase) == phaseLive {
+			st.PreviewLive.Update(func(on bool) bool { return !on })
+		}
+	})
+
+	stageOverlays(st)
+	ui.Show(func() bool { return visibleControls(st) }, func() {
+		// Soft bottom gradient scrim over live video so the floating Liquid Glass
+		// dock keeps crisp contrast over bright game effects.
+		ui.Show(func() bool { return st.phase() == phaseLive && st.AutoDock.Get() }, func() {
+			ui.Box().PassThrough(true).Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(104),
+				ui.Animate(motion.Fade), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+				s.Dynamic(func() s.Attr {
+					return ui.GradientFill(ui.LinearGradient{
+						From:  s.Transparent,
+						To:    st.Theme.Palette.Get().Surface.VideoWell.Alpha(0.58),
+						Angle: 180,
+					})
+				}),
+			)
+		})
+
+		// Liquid Glass merged top-left stage bar: Return Home + interactive On-Air nameplate.
+		topBar := components.GlassGroup(st.StageTheme, st.StageTheme.Controls.Peek().PillRadius, theme.Space20)
+		topBar.Style(
+			s.Position(s.Absolute),
+			s.Top(belowCaption(ui.Current())),
+			s.Left(theme.Space16),
+			s.Align(s.Center),
+			s.Gap(theme.Space08),
+			ui.Animate(motion.DepthOverlay),
+			s.Enter(s.Opacity(0), s.Y(-theme.Space06)),
+			s.Exit(s.Opacity(0)),
+		).Children(func() {
+			topBar.Pane(components.IconButton(st.StageTheme, components.IconButtonOptions{
+				Label:   "返回首页",
+				Tooltip: "返回首页 · Esc",
+				Icon:    icons.ChevronLeft,
+				Round:   true,
+				Glass:   false,
+				OnClick: func() { st.setPage(Home) },
+			}))
+			ui.Show(func() bool { return st.phase() == phaseLive && !(st.InspectorOpen.Get() && compactStage(st)) }, func() {
+				pill := components.StagePill(st.StageTheme, "当前在播", "切换导播舱", func() {
+					st.InspectorOpen.Set(!st.InspectorOpen.Peek())
+				}, func() {
+					components.LiveDot(st.StageTheme, func() bool { return st.PreviewLive.Get() }, func() s.Color {
+						return sourceInk(st, st.PlayingSource.Get())
+					})
+					ui.Text(func() string { return sourceName(st, st.PlayingSource.Get()) }).
+						Style(s.SingleLine(true), s.FontWeight(s.Medium)).
+						ContentTransition(motion.TextMorph)
+					ui.Show(func() bool { return st.sourceCount() > 1 }, func() {
+						components.Label(st.StageTheme, func() string {
+							return fmt.Sprintf("· %d 路", st.sourceCount())
+						}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+					})
+				})
+				topBar.Pane(pill)
+			})
+		})
+
+		ui.Show(func() bool { return ready() && st.AutoDock.Get() }, func() { playbackDock(st) })
+	})
+}
+
+func pipCorners(st *State) [4]ui.Point {
+	vw := float32(st.ViewportWidth.Peek())
+	vh := float32(st.ViewportHeight.Peek())
+	if st.InspectorOpen.Peek() && !st.FullScreen.Peek() {
+		vw -= ui.Untrack(func() float32 { return dockWidth(st) }) + 2*theme.Space16
+	}
+	w := min(theme.DefaultLayout.PiPMaxWidth, vw*0.25)
+	h := w * 9 / 16
+	leftX := theme.Space16
+	rightEdge := vw - theme.Space16
+	rightX := max(leftX, rightEdge-w)
+	topY, bottomInset := theme.Space16, theme.Space16
+	if !st.FullScreen.Peek() {
+		topY = theme.DefaultLayout.Titlebar + theme.Space24 + st.Theme.Controls.Peek().Height
+		bottomInset = theme.DefaultLayout.DockOffset + theme.Space24 + st.Theme.Controls.Peek().Height
+	}
+	bottomY := max(topY, vh-bottomInset-h)
+	return [4]ui.Point{
+		{X: leftX, Y: topY},
+		{X: rightX, Y: topY},
+		{X: leftX, Y: bottomY},
+		{X: rightX, Y: bottomY},
+	}
+}
+
+func nearestCorner(pt ui.Point, corners [4]ui.Point) (int, ui.Point) {
+	best, dist := 3, float32(math.Inf(1))
+	for i, c := range corners {
+		dx, dy := c.X-pt.X, c.Y-pt.Y
+		if d := dx*dx + dy*dy; d < dist {
+			best, dist = i, d
+		}
+	}
+	return best, corners[best]
+}
+
+func cameraLayer(st *State) {
+	ui.For(func() []string {
+		v := st.camera.Get()
+		if st.VisualMode.Get() == 1 && (!v.region.Empty() || (v.missing && !st.FullScreen.Get())) {
+			return []string{v.source}
+		}
+		return nil
+	}, func(id string) string { return id }, func(id string) {
+		bitmap := st.cameraBitmap
+		region := st.camera.Peek().region
+		corners := pipCorners(st)
+		offset := ui.NewSignal(corners[st.pipCorner.Peek()])
+		dragging := ui.NewSignal(false)
+
+		type layoutKey struct {
+			w, h       int
+			open, full bool
+			scale      float32
+		}
+		ui.Watch(func() layoutKey {
+			return layoutKey{st.ViewportWidth.Get(), st.ViewportHeight.Get(), st.InspectorOpen.Get(), st.FullScreen.Get(), st.Theme.Controls.Get().Height}
+		}, func(_, _ layoutKey) {
+			if !dragging.Peek() {
+				c := pipCorners(st)
+				offset.Set(c[st.pipCorner.Peek()])
+			}
+		})
+
+		pip := components.GlassPanel(ui.Box(), st.StageTheme, 0.20).
+			Label("主播镜头层").
+			PassThrough(st.FullScreen.Get).
+			Draggable(offset, ui.DraggableOptions{
+				Animation: motion.PiPThrow,
+				Dragging:  dragging,
+				Snap: func(pt ui.Point) ui.Point {
+					idx, target := nearestCorner(pt, pipCorners(st))
+					st.pipCorner.Set(idx)
+					return target
+				},
+			}).
+			Style(
+				s.Position(s.Absolute),
+				s.Left(0), s.Top(0),
+				s.Width(s.Percent(25)), s.MaxWidth(theme.DefaultLayout.PiPMaxWidth), s.AspectRatio(16.0/9),
+				s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
+				s.Cursor(s.CursorGrab),
+				ui.Animate(motion.Flight("camera-layer", motion.Panel)),
+				s.Enter(s.Opacity(0), s.Y(10), s.Blur(6)),
+				s.Exit(s.Opacity(0), s.Blur(4)),
+				s.Dynamic(func() s.Attr {
+					p := st.StageTheme.Palette.Get()
+					m := st.StageTheme.Controls.Get()
+					attr := s.Of(s.Radius(m.Radius))
+					if dragging.Get() {
+						attr = s.Of(attr,
+							s.Scale(1.03),
+							s.Cursor(s.CursorGrabbing),
+							s.BorderColor(p.Accent.Foreground),
+						)
+					}
+					return attr
+				}),
+			)
+		pip.Children(func() {
+			ui.Show(func() bool { return !st.camera.Get().region.Empty() }, func() {
+				view := ui.Box().PassThrough(true).Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, dst ui.Rect) {
+					if current := st.camera.Peek(); current.source == id {
+						region = current.region
+					}
+					src := region
+					if src.Empty() {
+						return
+					}
+					scale := min(dst.W/src.W, dst.H/src.H)
+					w, h := src.W*scale, src.H*scale
+					dst = ui.Rect{X: dst.X + (dst.W-w)/2, Y: dst.Y + (dst.H-h)/2, W: w, H: h}
+					p.ImageRegion(bitmap, src, dst)
+				})
+				st.cameraView = view
+				ui.OnCleanup(func() {
+					if st.cameraView == view {
+						st.cameraView = ui.Element{}
+					}
+				})
+			}, func() {
+				ui.Column().PassThrough(true).Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space04)).Children(func() {
+					ui.Icon(icons.Monitor.SVG()).Style(s.Dynamic(func() s.Attr {
+						sz := st.StageTheme.Controls.Get().Icon
+						return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.StageTheme.Palette.Get().Stage.Muted))
+					}))
+					components.Label(st.StageTheme, func() string {
+						if name := sourceName(st, id); name != "" {
+							return name
+						}
+						return "暂无镜头"
+					}, theme.TextCaption, true)
+				})
+			})
+		})
+	})
+}
+
+var delayNames = [...]string{"低延迟", "均衡", "优先整句"}
+var delayNotes = [...]string{"更接近直播进度，留给同步的时间较短", "兼顾直播进度与解说衔接", "多等一会儿，给同步和整句切换留出更多时间"}
+
+func delaySelector(st *State, store *theme.Store) {
+	items := make([]components.SegmentItem, 0, 3)
+	for i, n := range DelayOptions {
+		items = append(items, components.SegmentItem{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i]})
+	}
+	components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true)
+	components.Label(store, func() string { return delayNotes[st.DelayIndex.Get()] }, theme.TextSmall, true)
+}
+
+func stageDelaySelector(st *State, store *theme.Store) {
+	items := make([]components.SegmentItem, 0, 3)
+	for i, n := range DelayOptions {
+		items = append(items, components.SegmentItem{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i]})
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+		ui.Show(func() bool { return st.sourceCount() != 1 && appliedSeconds(st) != st.DelaySeconds() }, func() {
+			components.Label(store, func() string {
+				return fmt.Sprintf("%d → %d 秒", appliedSeconds(st), st.DelaySeconds())
+			}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+		})
+	})
+	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true)
+}
+
+func appliedSeconds(st *State) int {
+	if st.sourceCount() == 1 || st.Monitor.Get().Direct {
+		return 0
+	}
+	if n := st.Monitor.Get().AppliedDelay; n > 0 {
+		return n
+	}
+	return st.DelaySeconds()
+}
+
+func qualityIconFor(q string) *ui.SVG {
+	switch q {
+	case "low":
+		return icons.QualityLD.SVG()
+	case "medium":
+		return icons.QualitySD.SVG()
+	default:
+		return icons.QualityHD.SVG()
+	}
+}
+
+func qualityTierName(q string) string {
+	switch q {
+	case "low":
+		return "低"
+	case "medium":
+		return "中"
+	case "high":
+		return "高"
+	default:
+		return "自动"
+	}
+}
+
+func fullscreenExitControl(st *State) {
+	ui.Box().
+		OnHover(st.fullExitHover.Set).
+		Style(
+			s.Position(s.Absolute),
+			s.Right(theme.Space20),
+			s.Bottom(theme.Space20),
+			s.ZIndex(15),
+			ui.Animate(motion.FullScreenExit),
+			s.Enter(s.Opacity(0), s.Y(theme.Space12), s.Scale(0.94)),
+			s.Exit(s.Opacity(0), s.Y(theme.Space10), s.Scale(0.95)),
+		).
+		Children(func() {
+			components.Button(st.StageTheme, components.ButtonOptions{
+				Label:   "退出全屏",
+				Tooltip: "退出全屏 · Esc",
+				Icon:    icons.Minimize,
+				Round:   true,
+				Glass:   true,
+				OnClick: func() { st.fullscreen(false) },
+			})
+		})
+}
+
+func playbackDock(st *State) {
+	disabled := func() bool { return st.phase() != phaseLive }
+	locked := func() bool { return st.sourceCount() < 2 }
+	store := st.StageTheme
+	compact := func() bool { return st.InspectorOpen.Get() && compactStage(st) }
+	seconds := func() string {
+		if st.sourceCount() == 1 {
+			return "实时"
+		}
+		if locked() {
+			return ""
+		}
+		if compact() {
+			return fmt.Sprintf("%ds", appliedSeconds(st))
+		}
+		return fmt.Sprintf("%d 秒", appliedSeconds(st))
+	}
+	qualityManual := func() bool {
+		ws := st.Workspace.Get()
+		if ws.Settings.Quality != "" {
+			return true
+		}
+		for _, c := range ws.Casters {
+			if c.Quality != "" {
+				return true
+			}
+		}
+		return false
+	}
+
+	ui.Column().PassThrough(true).Style(s.Position(s.Absolute), s.Bottom(theme.DefaultLayout.DockOffset), s.Left(theme.Space08), s.Right(theme.Space08), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
+		ui.Show(func() bool { return st.diagnostics.Get() && st.phase() == phaseLive && !compact() }, func() { programTrack(st) })
+		var delayBtn, qualityBtn ui.Element
+		button := func(opts components.IconButtonOptions) ui.Element {
+			return components.IconButton(store, opts).Style(s.Dynamic(func() s.Attr {
+				h := store.Controls.Get().Height
+				if compact() {
+					h = min(24, store.Controls.Get().InlineHeight)
+				}
+				return s.Of(s.Width(h), s.Height(h))
+			}))
+		}
+		components.ActionDock(store, "导播控制坞", func() {
+			button(components.IconButtonOptions{Label: "播放或暂停预览", Tooltip: "播放 / 暂停 · Space", Disabled: disabled, IconFunc: func() *ui.SVG {
+				if !disabled() && st.PreviewLive.Get() {
+					return icons.Pause.SVG()
+				}
+				return icons.Play.SVG()
+			}, OnClick: func() { st.PreviewLive.Set(!st.PreviewLive.Peek()) }})
+			button(components.IconButtonOptions{Label: "刷新直播", Tooltip: "刷新直播", Icon: icons.Refresh, Disabled: func() bool { return st.sourceCount() == 0 }, OnClick: func() {
+				if !st.PreviewLive.Peek() {
+					st.PreviewLive.Set(true)
+				} else if st.Refresh != nil {
+					st.Refresh()
+				}
+			}})
+			button(components.IconButtonOptions{Label: "静音切换", Tooltip: "静音切换", Disabled: disabled, Selected: func() bool { return !disabled() && st.Muted.Get() }, IconFunc: func() *ui.SVG {
+				if !disabled() && st.Muted.Get() {
+					return icons.VolumeX.SVG()
+				}
+				return icons.Volume2.SVG()
+			}, OnClick: func() { st.Muted.Set(!st.Muted.Peek()) }})
+		}, func() {
+			toggleDelay := func() {
+				if ui.Untrack(locked) {
+					return
+				}
+				next := !st.DelayOpen.Peek()
+				if next {
+					st.QualityOpen.Set(false)
+				}
+				st.DelayOpen.Set(next)
+			}
+			delayBtn = components.Button(store, components.ButtonOptions{Label: "播放延迟", Tooltip: "播放延迟", Disabled: locked, Icon: icons.Clock, Kind: components.SubtleButton, Selected: st.DelayOpen.Get, Text: seconds, OnClick: toggleDelay}).Style(
+				s.FontFeatures("tnum"),
+				s.Dynamic(func() s.Attr {
+					if compact() {
+						h := min(24, store.Controls.Get().InlineHeight)
+						return s.Of(s.Height(h), s.Padding(0, theme.Space04))
+					}
+					return s.Padding(0, theme.Space10)
+				}),
+			)
+			qualityBtn = button(components.IconButtonOptions{
+				Label:    "清晰度",
+				Selected: func() bool { return st.QualityOpen.Get() || qualityManual() },
+				IconFunc: func() *ui.SVG { return qualityIconFor(st.Workspace.Get().Settings.Quality) },
+				OnClick: func() {
+					next := !st.QualityOpen.Peek()
+					if next {
+						st.DelayOpen.Set(false)
+					}
+					st.QualityOpen.Set(next)
+				},
+			}).Tooltip(func() string {
+				return "清晰度 · " + qualityTierName(st.Workspace.Get().Settings.Quality)
+			})
+		}, func() {
+			button(components.IconButtonOptions{Label: "画中画", Tooltip: "画中画", Icon: icons.PictureInPicture, Disabled: disabled, Selected: func() bool { return !disabled() && st.VisualMode.Get() == 1 }, OnClick: func() { st.VisualMode.Set(1 - st.VisualMode.Peek()) }})
+			ui.Show(func() bool {
+				return st.diagnostics.Get() && !compact() && !disabled() && st.PreviewLive.Get() && st.Monitor.Get().MeterReady
+			}, func() { loudnessMeter(st) })
+			ui.Show(func() bool { return st.phase() == phaseLive }, func() {
+				button(components.IconButtonOptions{
+					Label: "节目画面全屏", Tooltip: "全屏 · F11", Icon: icons.Maximize,
+					OnClick: func() { st.fullscreen(true) },
+				})
+			})
+		})
+
+		// Playback Delay Popover
+		ui.PopoverBase(delayBtn, st.DelayOpen, func(panel ui.Element) {
+			components.GlassPanel(panel, store, .25).Style(
+				s.Direction(s.Vertical),
+				s.Padding(theme.Space12, theme.Space16),
+				s.Gap(theme.Space08),
+				ui.Animate(motion.Popover),
+				s.Enter(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.96)),
+				s.Exit(s.Opacity(0), s.Y(theme.Space04), s.Scale(0.97)),
+				s.Dynamic(func() s.Attr {
+					w := float32(360)
+					if compact() {
+						w = 224
+					}
+					return s.Of(s.Width(w), s.Radius(store.Controls.Get().PanelRadius))
+				}),
+			)
+			ui.Show(compact, func() {
+				components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+				for i, n := range DelayOptions {
+					components.Button(store, components.ButtonOptions{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i], Selected: func() bool { return st.DelayIndex.Get() == i }, OnClick: func() { st.DelayIndex.Set(i); st.DelayOpen.Set(false) }}).Style(s.Width(s.Fill))
+				}
+			}, func() { stageDelaySelector(st, store) })
+		}, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10, EdgeMargin: 12})
+
+		// Stream Quality Popover (Global + optional per-caster overrides)
+		ui.PopoverBase(qualityBtn, st.QualityOpen, func(panel ui.Element) {
+			components.GlassPanel(panel, store, .25).Style(
+				s.Direction(s.Vertical),
+				s.Padding(theme.Space12, theme.Space16),
+				s.Gap(theme.Space10),
+				ui.Animate(motion.Popover),
+				s.Enter(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.96)),
+				s.Exit(s.Opacity(0), s.Y(theme.Space04), s.Scale(0.97)),
+				s.Dynamic(func() s.Attr {
+					w := float32(304)
+					if compact() {
+						w = 224
+					}
+					return s.Of(s.Width(w), s.Radius(store.Controls.Get().PanelRadius))
+				}),
+			)
+			qualityPopoverContent(st, store)
+		}, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10, EdgeMargin: 12})
+	})
+}
+
+func qualityPopoverContent(st *State, store *theme.Store) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		components.Label(store, "清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+		components.Label(store, func() string {
+			id := st.PlayingSource.Get()
+			if id == "" {
+				return ""
+			}
+			f := statusFor(st, id).Format
+			if f.Height == 0 {
+				return ""
+			}
+			if f.FPS > 0 {
+				return fmt.Sprintf("%dp · %.0ffps", min(f.Width, f.Height), f.FPS)
+			}
+			return strconv.Itoa(min(f.Width, f.Height)) + "p"
+		}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+	})
+	globalQuality(st, store)
+
+	ui.Show(func() bool { return len(st.Workspace.Get().Casters) > 0 }, func() {
+		components.HairlineH(store)
+		components.Label(store, "单路覆盖", theme.TextCaption, true)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
+			ui.For(func() []string { return st.sourceOrder() }, func(id string) string { return id }, func(id string) {
+				caster := func() config.Caster {
+					for _, c := range st.Workspace.Get().Casters {
+						if c.ID == id {
+							return c
+						}
+					}
+					return config.Caster{ID: id}
+				}
+				initial := ui.Untrack(caster)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space04)).Children(func() {
+					line(func() {
+						sourceAvatar(st, st.preset(initial), nil)
+						components.Label(store, func() string { return caster().Name }, theme.TextSmall, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
+						components.Label(store, func() string {
+							f := statusFor(st, initial.ID).Format
+							if f.Height == 0 {
+								return ""
+							}
+							return strconv.Itoa(min(f.Width, f.Height)) + "p"
+						}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+					})
+					qualitySelectorNamed(store, "清晰度 "+initial.Name, "跟随", func() string { return caster().Quality }, func(q string) {
+						if err := st.changeCaster(initial.ID, func(c *config.Caster) { c.Quality = q }); err != nil {
+							saveError(ui.Current(), err)
+						}
+					})
+				})
+			})
+		})
+	})
+}
