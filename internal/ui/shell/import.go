@@ -161,6 +161,12 @@ func importToasts(st *State, viewport func() ui.Size) {
 		}
 		st.considerClipboard(v.raw)
 	})
+	// Unlocking the non-match dock re-offers the link already on the clipboard.
+	ui.Watch(st.nonMatchOnly, func(locked, prev bool) {
+		if prev && !locked {
+			st.considerClipboard(st.clipboardText.Peek())
+		}
+	})
 	ui.Watch(st.offer.Get, func(offer, previous importOffer) {
 		if previous.key != "" {
 			c.CloseToast(importToastPrefix + previous.key)

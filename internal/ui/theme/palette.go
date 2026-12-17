@@ -15,7 +15,7 @@ const (
 )
 
 func (a Appearance) Label() string {
-	return "星野"
+	return "深色"
 }
 
 // Accent selects one of the six low-saturation Cosmofi-grade hue families.
@@ -36,19 +36,19 @@ var AllAccents = [...]Accent{Halo, Afterglow, Remnant, Unripe, Life, Regolith}
 func (a Accent) Label() string {
 	switch a {
 	case Halo:
-		return "光晕"
+		return "紫色"
 	case Afterglow:
-		return "余晖"
+		return "红色"
 	case Remnant:
-		return "残星"
+		return "粉色"
 	case Unripe:
-		return "青苔"
+		return "绿色"
 	case Life:
-		return "翠生"
+		return "青色"
 	case Regolith:
-		return "暖砂"
+		return "棕色"
 	default:
-		return "光晕"
+		return "紫色"
 	}
 }
 

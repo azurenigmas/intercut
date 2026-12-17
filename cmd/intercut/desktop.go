@@ -45,6 +45,7 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 			Configure: func(st *shell.State) {
 				st.Accounts = &desktopAccounts{host: func() *mygo.Window { return win }, update: func(fn func()) { win.Update(fn) }}
 				st.Updater = newDesktopUpdater(func(fn func()) { win.Update(fn) })
+				st.Schedule = newDesktopSchedule(func(fn func()) { win.Update(fn) })
 				st.Save = func(ws config.Workspace) error { return config.Save(path, ws) }
 				st.Apply = func(ws config.Workspace) {
 					if session != nil {
@@ -57,6 +58,13 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 				st.Refresh = func() {
 					if session != nil {
 						session.RequestRefresh()
+						return
+					}
+					// A failed start (for example a missing FFmpeg) retries on refresh.
+					if failure != nil && !starting {
+						failure = nil
+						st.Problem.Set("")
+						st.Playback(playing.Load(), muted.Load())
 					}
 				}
 				st.Playback = func(on, mute bool) {

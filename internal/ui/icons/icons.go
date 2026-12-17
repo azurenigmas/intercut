@@ -3,7 +3,9 @@
 package icons
 
 import (
+	"bytes"
 	_ "embed"
+	"image/png"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -32,6 +34,7 @@ const (
 
 	BrandMark         Name = "brand-mark"
 	Activity          Name = "activity"
+	Calendar          Name = "calendar"
 	Check             Name = "check"
 	ChevronDown       Name = "chevron-down"
 	ChevronLeft       Name = "chevron-left"
@@ -62,6 +65,20 @@ const (
 	VolumeX           Name = "volume-x"
 	X                 Name = "x"
 )
+
+// Official Intercut app icon rendered from website/assets/intercut.svg.
+//
+//go:embed intercut.png
+var intercutIconPNG []byte
+
+// AppIcon returns the official full-color Intercut application icon bitmap.
+var AppIcon = sync.OnceValue(func() *ui.Bitmap {
+	img, err := png.Decode(bytes.NewReader(intercutIconPNG))
+	if err != nil {
+		return nil
+	}
+	return ui.NewBitmap(img)
+})
 
 // Brand artwork, bundled for offline use. Douyu uses only the fish in the header.
 // https://www.douyu.com/
@@ -104,10 +121,12 @@ var svgSources = map[Name]string{
 	// The 24-unit gear geometry from MyGo examples/tabs/icons.go, kept as SVG.
 	Gear: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M18 10.4L22 10.4L22 13.6L18 13.6ZM17.374 15.111L20.202 17.94L17.94 20.202L15.111 17.374ZM13.6 18L13.6 22L10.4 22L10.4 18ZM8.889 17.374L6.06 20.202L3.798 17.94L6.626 15.111ZM6 13.6L2 13.6L2 10.4L6 10.4ZM6.626 8.889L3.798 6.06L6.06 3.798L8.889 6.626ZM10.4 6L10.4 2L13.6 2L13.6 6ZM15.111 6.626L17.94 3.798L20.202 6.06L17.374 8.889Z"/><circle cx="12" cy="12" r="5.35" fill="none" stroke="currentColor" stroke-width="4.3"/></svg>`,
 
-	// Intercut geometric mark: two interlocking brackets split by a diagonal cut.
-	BrandMark: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5H7.5A3.5 3.5 0 0 0 4 8.5v7A3.5 3.5 0 0 0 7.5 19H10.6"/><path d="M9.8 19h6.7a3.5 3.5 0 0 0 3.5-3.5v-7A3.5 3.5 0 0 0 16.5 5h-3.1"/><path d="M14.2 5 9.8 19"/></svg>`,
+	// Intercut staggered two-bracket mark matching resources/icon.png.
+	BrandMark: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 1024 1024" fill="currentColor"><path d="M598.86 196H286Q176 196 176 306V594Q176 704 286 704H419.03L462.22 582H326Q298 582 298 554V346Q298 318 326 318H555.68Z"/><path d="M604.97 320H738Q848 320 848 430V718Q848 828 738 828H425.14L468.32 706H698Q726 706 726 678V470Q726 442 698 442H561.78Z"/></svg>`,
 
 	Activity: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+
+	Calendar: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>`,
 
 	Check: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
 
@@ -187,7 +206,7 @@ func (n Name) SVG() *ui.SVG {
 func All() []Name {
 	return []Name{
 		Bilibili, Huya, Douyu, Douyin, ArrowUp,
-		Heart, HeartFilled, Maximize, Minimize, Info, Folder, NewGroup, Refresh, Trash, Settings, Search, BrandMark, Activity, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Gear,
+		Heart, HeartFilled, Maximize, Minimize, Info, Folder, NewGroup, Refresh, Trash, Settings, Search, BrandMark, Activity, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Gear,
 		Layers, Link, Minus, Monitor, Moon, Palette, PanelRight, Pause,
 		PictureInPicture, Pin, Play, Plus, QualityHD, QualitySD, QualityLD, Radio, Scissors,
 		SlidersHorizontal, Sun, Volume2, VolumeX, X,

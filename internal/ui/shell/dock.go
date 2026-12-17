@@ -636,16 +636,13 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 func rollingSourceCount(st *State) {
 	ui.Row().Style(
 		s.Align(s.Center), s.Justify(s.Center),
-		s.Padding(0, theme.Space06),
 		s.Dynamic(func() s.Attr {
-			p := st.StageTheme.Palette.Get()
-			m := st.StageTheme.Controls.Get()
-			return s.Of(s.Height(m.BadgeHeight), s.Radius(m.BadgeHeight/2), s.Background(p.Accent.Hint))
+			return s.Height(st.StageTheme.Controls.Get().BadgeHeight)
 		}),
 	).Children(func() {
 		ui.Text(func() string { return strconv.Itoa(st.sourceCount()) }).
 			Style(
-				s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"), s.FontWeight(s.Medium),
+				s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"), s.FontWeight(s.Medium),
 				s.Dynamic(func() s.Attr {
 					sz := st.StageTheme.Settings.Get().UIFontSize
 					return s.Of(
@@ -847,7 +844,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 		ui.Show(st.diagnostics.Get, func() {
 			line(func() {
 				waveform(st, initial.ID, false)
-				components.Label(st.StageTheme, func() string { return offsetLabel(statusFor(st, initial.ID)) }, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+				components.Label(st.StageTheme, func() string { return offsetLabel(statusFor(st, initial.ID)) }, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 				spacer()
 				components.Label(st.StageTheme, func() string {
 					status := statusFor(st, initial.ID)
@@ -856,7 +853,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 						return ""
 					}
 					return fmt.Sprintf("%dp %.0ffps · %dk", min(f.Width, f.Height), f.FPS, status.Kbps)
-				}, theme.TextCaption, true).Style(s.MinWidth(0), s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+				}, theme.TextCaption, true).Style(s.MinWidth(0), s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 			}).Style(s.Padding(0, theme.Space04, 0, theme.Space12))
 		})
 	}).OnHover(hovered.Set).OnDragOver(func(src draggedSource, in bool) {
@@ -903,6 +900,17 @@ func casterStatus(st *State, caster config.Caster) string {
 	return "连接中"
 }
 
+// knownMembers counts the group members still saved in the library.
+func knownMembers(ws config.Workspace, g config.Group) int {
+	n := 0
+	for _, key := range g.Members {
+		if _, ok := findSource(ws.Library, key); ok {
+			n++
+		}
+	}
+	return n
+}
+
 func quickGroups(st *State, presence *roomPresence, used func()) {
 	ui.Show(func() bool { return len(st.Workspace.Get().Groups) > 0 }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06)).Children(func() {
@@ -925,9 +933,9 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 				}, func() {
 					ui.Row().Style(s.Gap(theme.Space04), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 						ui.For(func() []string { m := group().Members; return m[:min(3, len(m))] }, func(k string) string { return k }, func(k string) {
-							room, _ := findSource(st.Workspace.Peek().Library, k)
+							room, known := findSource(st.Workspace.Peek().Library, k)
 							ui.Box().Style(ui.Animate(motion.Control), s.Opacity(func() float32 {
-								if presence.status(room) != platform.Online {
+								if !known || presence.status(room) != platform.Online {
 									return .38
 								}
 								return 1
@@ -955,8 +963,8 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 							if checking {
 								return "检测中"
 							}
-							return strconv.Itoa(len(online)) + "/" + strconv.Itoa(len(group().Members)) + " 在线"
-						}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+							return strconv.Itoa(len(online)) + "/" + strconv.Itoa(knownMembers(st.Workspace.Get(), group())) + " 在线"
+						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 					})
 				}).Label(func() string { return group().Name }).Style(s.Padding(theme.Space08, theme.Space10))
 			})

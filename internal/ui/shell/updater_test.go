@@ -32,7 +32,7 @@ func (f *fakeUpdater) Install(_ context.Context, onChange func(UpdateSnapshot)) 
 }
 func (f *fakeUpdater) Relaunch() { f.relaunched = true }
 
-func TestSettingsUpdaterLifecycle(t *testing.T) {
+func TestAboutVersionCapsuleUpdaterLifecycle(t *testing.T) {
 	var emitCheck, emitInstall func(UpdateSnapshot)
 	svc := &fakeUpdater{
 		enabled: true,
@@ -52,14 +52,29 @@ func TestSettingsUpdaterLifecycle(t *testing.T) {
 	tt := ui.NewTester(func() { View(st) }, 1280, 800)
 	defer tt.Close()
 
+	// Settings must no longer host Software Update or the legacy "入门体验" header.
 	openSection(tt, Settings)
-	if !tt.HasText("软件更新") || !tt.HasText("v0.1.0") || !tt.HasText("检查更新") {
-		t.Fatalf("updater card missing in Settings: %q", tt.Texts())
+	if tt.HasText("软件更新") || tt.HasText("入门体验") {
+		t.Fatalf("Settings still contains legacy update/onboarding sections: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+
+	// Open About and enter Version & Updates via the version capsule.
+	openSection(tt, About)
+	if !tt.HasText("v0.1.0") {
+		t.Fatalf("version capsule missing in About: %q", tt.Texts())
+	}
+	click(t, tt, "版本信息")
+	tt.Advance(400 * time.Millisecond)
+	standbyPreview(t, tt, "version-dialog")
+	if !tt.HasText("版本与更新") || !tt.HasText("软件更新") || !tt.HasText("检查更新") {
+		t.Fatalf("updater dialog missing from About capsule: %q", tt.Texts())
 	}
 
 	click(t, tt, "检查更新")
 	tt.Advance(300 * time.Millisecond)
-	if !tt.HasText("正在连接 GitHub Releases 检查更新…") {
+	if !tt.HasText("正在检查更新…") {
 		t.Fatalf("missing checking state: %q", tt.Texts())
 	}
 
@@ -89,6 +104,13 @@ func TestSettingsUpdaterLifecycle(t *testing.T) {
 	click(t, tt, "立即重启")
 	if !svc.relaunched {
 		t.Fatal("relaunch callback was not triggered")
+	}
+
+	// Escape closes the dialog while staying on About.
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(300 * time.Millisecond)
+	if st.versionOpen.Peek() || st.Page.Peek() != About {
+		t.Fatalf("Escape did not dismiss version dialog cleanly: open=%v page=%v", st.versionOpen.Peek(), st.Page.Peek())
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked reads: %v", u)

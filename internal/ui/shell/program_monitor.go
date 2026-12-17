@@ -115,29 +115,58 @@ func standbyFrame(r ui.Rect) ui.Rect {
 }
 
 func standbyMonitor(ctx context.Context, st *State, dockOpen func() bool) {
-	ui.Show(st.stageIdle, func() {
-		frame := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
-			pal := st.StageTheme.Palette.Peek()
-			rect := standbyFrame(r)
-			col := pal.Stage.Text.Alpha(.14)
-			tickCol := pal.Stage.Text.Alpha(.07)
-			if st.dragOver.Peek() {
-				col = pal.Accent.Foreground.Alpha(.65)
-				tickCol = pal.Accent.Foreground.Alpha(.38)
+	c := ui.Current()
+	paste := func() {
+		if st.linkPending || !ui.Untrack(st.centerImport) {
+			return
+		}
+		raw := c.Clipboard().Text()
+		if strings.TrimSpace(raw) == "" {
+			pasteMessage(st, unsupportedInput)
+			return
+		}
+		st.linkPending = true
+		submitLinks(c, ctx, st, raw, func(key string) {
+			if key != "" && st.pasteHint.Peek() == unsupportedInput {
+				st.closePaste()
 			}
-			cornerMarks(p, rect, min(28, rect.H*.15), col)
-			if rect.W >= 180 {
-				tick := min(8, rect.H*.045)
-				cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
-				p.Line(cx-tick, rect.Y+.5, cx+tick, rect.Y+.5, 1, tickCol)
-				p.Line(cx-tick, rect.Y+rect.H-.5, cx+tick, rect.Y+rect.H-.5, 1, tickCol)
-				p.Line(rect.X+.5, cy-tick, rect.X+.5, cy+tick, 1, tickCol)
-				p.Line(rect.X+rect.W-.5, cy-tick, rect.X+rect.W-.5, cy+tick, 1, tickCol)
-			}
+			st.linkPending = false
 		})
-		ui.Effect(func() { st.dragOver.Get(); st.StageTheme.Palette.Get(); frame.Repaint() })
+	}
+	ui.Shortcut(ui.Cmd, ui.KeyV, paste)
+
+	ui.Show(st.stageIdle, func() {
+		standbyCarousel(ctx, st, dockOpen, paste, func() { standbyViewfinder(st) }, func() {
+			ui.Show(func() bool { return st.stageEmpty() && !dockOpen() }, func() { standbyActions(st, paste) }, func() { monitorStatus(st) })
+		})
+	}, func() {
+		monitorStatus(st)
 	})
-	ui.Show(func() bool { return st.stageEmpty() && !dockOpen() }, func() { standbyActions(ctx, st) }, func() { monitorStatus(st) })
+}
+
+// standbyViewfinder frames the drop target. It belongs to the standby slide
+// only, so schedule slates never sit inside its square corners.
+func standbyViewfinder(st *State) {
+	frame := ui.Box().PassThrough(true).Style(fullArea, ui.Animate(motion.Fade), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Draw(func(p *ui.Painter, r ui.Rect) {
+		pal := st.StageTheme.Palette.Peek()
+		rect := standbyFrame(r)
+		col := pal.Stage.Text.Alpha(.14)
+		tickCol := pal.Stage.Text.Alpha(.07)
+		if st.dragOver.Peek() {
+			col = pal.Accent.Foreground.Alpha(.65)
+			tickCol = pal.Accent.Foreground.Alpha(.38)
+		}
+		cornerMarks(p, rect, min(28, rect.H*.15), col)
+		if rect.W >= 180 {
+			tick := min(8, rect.H*.045)
+			cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+			p.Line(cx-tick, rect.Y+.5, cx+tick, rect.Y+.5, 1, tickCol)
+			p.Line(cx-tick, rect.Y+rect.H-.5, cx+tick, rect.Y+rect.H-.5, 1, tickCol)
+			p.Line(rect.X+.5, cy-tick, rect.X+.5, cy+tick, 1, tickCol)
+			p.Line(rect.X+rect.W-.5, cy-tick, rect.X+rect.W-.5, cy+tick, 1, tickCol)
+		}
+	})
+	ui.Effect(func() { st.dragOver.Get(); st.StageTheme.Palette.Get(); frame.Repaint() })
 }
 
 func (st *State) closePaste() {
@@ -173,27 +202,8 @@ func pasteNotice(st *State) {
 	})
 }
 
-func standbyActions(ctx context.Context, st *State) {
-	c := ui.Current()
+func standbyActions(st *State, paste func()) {
 	store := st.StageTheme
-	paste := func() {
-		if st.linkPending || !ui.Untrack(st.centerImport) {
-			return
-		}
-		raw := c.Clipboard().Text()
-		if strings.TrimSpace(raw) == "" {
-			pasteMessage(st, unsupportedInput)
-			return
-		}
-		st.linkPending = true
-		submitLinks(c, ctx, st, raw, func(key string) {
-			if key != "" && st.pasteHint.Peek() == unsupportedInput {
-				st.closePaste()
-			}
-			st.linkPending = false
-		})
-	}
-	ui.Shortcut(ui.Cmd, ui.KeyV, paste)
 	ui.Column().PassThrough(true).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space16)).Children(func() {
 		ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Gap(theme.Space16), s.Opacity(0.42)).Children(func() {
 			for _, k := range []platform.Kind{platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili} {
@@ -203,7 +213,7 @@ func standbyActions(ctx context.Context, st *State) {
 				}))
 			}
 		})
-		ui.Text("拖入直播间链接").Style(s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
+		ui.Text("拖入直播间链接").Style(s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.Dynamic(func() s.Attr {
 			sz := store.Settings.Get().UIFontSize
 			return s.Of(s.FontSize(theme.TextDisplay.Size(sz)), s.FixedLineHeight(theme.TextDisplay.LineHeight(sz)), s.TextColor(store.Palette.Get().Stage.Text))
 		}))
@@ -212,7 +222,7 @@ func standbyActions(ctx context.Context, st *State) {
 			return s.Height(store.Controls.Get().InlineHeight + theme.Space24)
 		})).Children(func() {
 			ui.Show(func() bool { return st.offer.Get().key == "" }, func() {
-				components.Button(store, components.ButtonOptions{Label: "粘贴剪贴板链接", Round: true, Glass: true, Keycaps: []string{"Ctrl", "V"}, OnClick: paste})
+				components.Button(store, components.ButtonOptions{Label: "粘贴剪贴板链接", Kind: components.SubtleButton, Round: true, Keycaps: []string{"Ctrl", "V"}, OnClick: paste})
 			})
 		})
 	})
@@ -416,10 +426,14 @@ func standbyCenterpiece(st *State) {
 }
 
 func standbyWave(store *theme.Store, width func() s.Length) {
-	const samples = 96
+	standbyWaveWhen(store, width, nil)
+}
+
+func standbyWaveWhen(store *theme.Store, width func() s.Length, active func() bool) {
+	const samples = 84
 	var ptsA, ptsB [samples][2]float32
 	var origin time.Time
-	el := ui.Box().PassThrough(true).Style(s.Width(width), s.Height(30)).Draw(func(p *ui.Painter, r ui.Rect) {
+	el := ui.Box().PassThrough(true).Style(s.Width(width), s.Height(28)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.Empty() {
 			return
 		}
@@ -432,18 +446,17 @@ func standbyWave(store *theme.Store, width func() s.Length) {
 		p.Line(r.X+0.5, midY-4, r.X+0.5, midY+4, 1, pal.Stage.Outline)
 		p.Line(r.X+r.W-0.5, midY-4, r.X+r.W-0.5, midY+4, 1, pal.Stage.Outline)
 
+		running := active == nil || ui.Untrack(active)
 		var phaseA, phaseB float64
-		if !p.Preferences().ReduceMotion {
+		if running && !p.Preferences().ReduceMotion {
 			now := p.Now()
 			if origin.IsZero() {
 				origin = now
 			}
-			// Continuous sub-millisecond elapsed time wrapped independently at
-			// each wave's exact 2*pi boundary so neither curve ever jumps or resets.
 			sec := now.Sub(origin).Seconds()
 			phaseA = math.Mod(sec*1.45, 2*math.Pi)
 			phaseB = math.Mod(sec*1.12, 2*math.Pi)
-			p.RepaintNext()
+			p.AnimationFrameRate(30)
 		}
 
 		for i := range samples {
@@ -463,7 +476,13 @@ func standbyWave(store *theme.Store, width func() s.Length) {
 		cx := r.X + r.W*0.5
 		p.Fill(ui.Rect{X: cx - 2.5, Y: midY - 2.5, W: 5, H: 5}, pal.Accent.Foreground.Alpha(0.88), 2.5)
 	})
-	ui.Effect(func() { store.Palette.Get(); el.Repaint() })
+	ui.Effect(func() {
+		store.Palette.Get()
+		if active != nil {
+			active()
+		}
+		el.Repaint()
+	})
 }
 
 func alignmentView(st *State) {

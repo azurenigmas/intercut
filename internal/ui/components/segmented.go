@@ -397,7 +397,7 @@ func segmentCount(st *theme.Store, countFn func() string, isActive func() bool, 
 		ui.Show(func() bool { return countFn() != "" }, func() {
 			ui.Text(countFn).Style(
 				s.SingleLine(true),
-				s.Font(theme.MonoFontFamily),
+				s.Font(theme.FigureFontFamily),
 				s.FontFeatures("tnum"),
 				s.Dynamic(func() s.Attr {
 					p := st.Palette.Get()

@@ -142,8 +142,9 @@ func Button(st *theme.Store, opts ButtonOptions) ui.Element {
 		}
 		// MyGo Gallery text.go: compact inline key caps.
 		for _, key := range opts.Keycaps {
-			ui.Text(key).Style(s.Font("monospace"), s.Padding(1, 5), s.Radius(4), s.Dynamic(func() s.Attr {
-				return s.Of(s.FontSize(theme.TextSmall.Size(st.Settings.Get().UIFontSize)), s.Background(st.Palette.Get().Stage.Hover))
+			ui.Text(key).Style(s.Font(theme.MonoFontFamily), s.Padding(1, 5), s.Radius(4), s.Dynamic(func() s.Attr {
+				p := st.Palette.Get()
+				return s.Of(s.FontSize(theme.TextCaption.Size(st.Settings.Get().UIFontSize)), s.TextColor(p.Text.Muted), s.Background(p.Stage.Hover))
 			}))
 		}
 	})

@@ -176,9 +176,7 @@ func stageView(st *State, ready func() bool) {
 				OnClick: func() { st.setPage(Home) },
 			}))
 			ui.Show(func() bool { return st.phase() == phaseLive && !(st.InspectorOpen.Get() && compactStage(st)) }, func() {
-				pill := components.StagePill(st.StageTheme, "当前在播", "切换导播舱", func() {
-					st.InspectorOpen.Set(!st.InspectorOpen.Peek())
-				}, func() {
+				pill := components.StagePill(st.StageTheme, "当前在播", "", nil, func() {
 					components.LiveDot(st.StageTheme, func() bool { return st.PreviewLive.Get() }, func() s.Color {
 						return sourceInk(st, st.PlayingSource.Get())
 					})
@@ -188,7 +186,7 @@ func stageView(st *State, ready func() bool) {
 					ui.Show(func() bool { return st.sourceCount() > 1 }, func() {
 						components.Label(st.StageTheme, func() string {
 							return fmt.Sprintf("· %d 路", st.sourceCount())
-						}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 					})
 				})
 				topBar.Pane(pill)
@@ -357,10 +355,12 @@ func stageDelaySelector(st *State, store *theme.Store) {
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 		components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-		ui.Show(func() bool { return st.sourceCount() != 1 && appliedSeconds(st) != st.DelaySeconds() }, func() {
+		ui.Show(func() bool {
+			return st.sourceCount() != 1 && !st.Monitor.Get().Direct && appliedSeconds(st) != st.DelaySeconds()
+		}, func() {
 			components.Label(store, func() string {
 				return fmt.Sprintf("%d → %d 秒", appliedSeconds(st), st.DelaySeconds())
-			}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+			}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 		})
 	})
 	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true)
@@ -435,6 +435,9 @@ func playbackDock(st *State) {
 		}
 		if locked() {
 			return ""
+		}
+		if st.Monitor.Get().Direct {
+			return "实时"
 		}
 		if compact() {
 			return fmt.Sprintf("%ds", appliedSeconds(st))
@@ -597,7 +600,7 @@ func qualityPopoverContent(st *State, store *theme.Store) {
 				return fmt.Sprintf("%dp · %.0ffps", min(f.Width, f.Height), f.FPS)
 			}
 			return strconv.Itoa(min(f.Width, f.Height)) + "p"
-		}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+		}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 	})
 	globalQuality(st, store)
 
@@ -625,7 +628,7 @@ func qualityPopoverContent(st *State, store *theme.Store) {
 								return ""
 							}
 							return strconv.Itoa(min(f.Width, f.Height)) + "p"
-						}, theme.TextCaption, true).Style(s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"))
+						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 					})
 					qualitySelectorNamed(store, "清晰度 "+initial.Name, "跟随", func() string { return caster().Quality }, func(q string) {
 						if err := st.changeCaster(initial.ID, func(c *config.Caster) { c.Quality = q }); err != nil {

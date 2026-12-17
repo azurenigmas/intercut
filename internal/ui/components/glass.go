@@ -209,41 +209,45 @@ func DockHandle(st *theme.Store, tr *ui.Transition, scale *ui.Animated, open fun
 		}))
 }
 
-// StagePill builds a clickable Liquid Glass pill pane for the stage top bar
-// (e.g. the On-Air broadcaster nameplate that also opens the director dock).
+// StagePill builds a Liquid Glass pane for the stage top bar, such as the
+// on-air nameplate. Without onClick it renders a read-only nameplate.
 func StagePill(st *theme.Store, label, tooltip string, onClick func(), body func()) ui.Element {
-	el := ui.ButtonBase().
-		Label(label).
-		Tooltip(tooltip).
-		Style(
-			s.Direction(s.Horizontal),
-			s.MaxWidth(260), s.Overflow(s.Clip),
-			s.Padding(0, theme.Space12, 0, theme.Space08),
-			s.Gap(theme.Space08),
-			s.Align(s.Center),
-			s.BorderWidth(0),
-			s.Background(s.Transparent),
-			s.Cursor(s.CursorPointer),
-			s.Pressed(s.Scale(0.97)),
-			ui.Animate(motion.DepthOverlay),
-			s.Enter(s.Opacity(0), s.X(-6), s.Blur(4)),
-			s.Exit(s.Opacity(0), s.Blur(4)),
-			s.Dynamic(func() s.Attr {
-				m := st.Controls.Get()
-				sz := st.Settings.Get().UIFontSize
-				p := st.Palette.Get()
-				return s.Of(
-					s.Height(m.Height),
-					s.Radius(m.Height/2),
-					s.FontSize(theme.TextSmall.Size(sz)),
-					s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
-					s.TextColor(p.Stage.Text),
-					s.Hover(s.Background(p.Stage.Hover)),
-				)
-			}),
-		)
-	if onClick != nil {
-		el.OnClick(onClick)
+	clickable := onClick != nil
+	var el ui.Element
+	if clickable {
+		el = ui.ButtonBase().Label(label).OnClick(onClick).Style(s.Cursor(s.CursorPointer), s.Pressed(s.Scale(0.97)))
+		if tooltip != "" {
+			el.Tooltip(tooltip)
+		}
+	} else {
+		el = ui.Row().Label(label)
 	}
-	return el.Children(body)
+	return el.Style(
+		s.Direction(s.Horizontal),
+		s.MaxWidth(260), s.Overflow(s.Clip),
+		s.Padding(0, theme.Space12, 0, theme.Space08),
+		s.Gap(theme.Space08),
+		s.Align(s.Center),
+		s.BorderWidth(0),
+		s.Background(s.Transparent),
+		ui.Animate(motion.DepthOverlay),
+		s.Enter(s.Opacity(0), s.X(-6), s.Blur(4)),
+		s.Exit(s.Opacity(0), s.Blur(4)),
+		s.Dynamic(func() s.Attr {
+			m := st.Controls.Get()
+			sz := st.Settings.Get().UIFontSize
+			p := st.Palette.Get()
+			attr := s.Of(
+				s.Height(m.Height),
+				s.Radius(m.Height/2),
+				s.FontSize(theme.TextSmall.Size(sz)),
+				s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
+				s.TextColor(p.Stage.Text),
+			)
+			if clickable {
+				attr = s.Of(attr, s.Hover(s.Background(p.Stage.Hover)))
+			}
+			return attr
+		}),
+	).Children(body)
 }

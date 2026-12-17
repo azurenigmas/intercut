@@ -221,9 +221,10 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 			s.Justify(s.Center),
 			s.Padding(0, theme.Space10),
 			s.BorderWidth(theme.Rim),
-			s.Cursor(s.CursorDefault),
+			s.Cursor(s.CursorPointer),
+			s.Pressed(s.Scale(0.96)),
 			s.NoShrink(true),
-			ui.Animate(motion.ThemeSurface),
+			ui.Animate(motion.Control),
 		).
 		Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
@@ -239,6 +240,7 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 				s.FontSize(theme.TextCaption.Size(sz)),
 				s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
 				s.FontWeight(s.Medium),
+				s.Hover(s.BorderColor(fg.Alpha(0.65))),
 			)
 		}))
 	if onClick != nil {
@@ -246,6 +248,133 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 	}
 	return el.Children(func() {
 		ui.Text(text).Style(s.SingleLine(true), s.FontFeatures("tnum"))
+	})
+}
+
+// VersionCapsule renders the About page's interactive version entry pill with
+// reactive update status indication and a subtle trailing chevron.
+func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, tone func() BadgeTone, showDot func() bool, onClick func()) ui.Element {
+	pulse := motion.NewPulse()
+	el := ui.ButtonBase().
+		Label(label).
+		Tooltip(tooltip).
+		Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Gap(theme.Space06),
+			s.Padding(0, theme.Space08, 0, theme.Space10),
+			s.BorderWidth(theme.Rim),
+			s.Cursor(s.CursorPointer),
+			s.Pressed(s.Scale(0.96)),
+			s.NoShrink(true),
+			ui.Animate(motion.Control),
+		).
+		Style(s.Dynamic(func() s.Attr {
+			p := st.Palette.Get()
+			m := st.Controls.Get()
+			sz := st.Settings.Get().UIFontSize
+			t := BadgeAccent
+			if tone != nil {
+				t = tone()
+			}
+			bg, border, fg := badgeColors(p, t)
+			return s.Of(
+				s.Height(m.BadgeHeight+4),
+				s.Radius((m.BadgeHeight+4)/2),
+				s.Background(bg),
+				s.BorderColor(border),
+				s.TextColor(fg),
+				s.FontSize(theme.TextCaption.Size(sz)),
+				s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
+				s.FontWeight(s.Medium),
+				s.Hover(s.BorderColor(fg.Alpha(0.72)), s.Scale(1.02)),
+				s.FocusVisible(s.BorderColor(p.Border.Focused)),
+			)
+		}))
+	if onClick != nil {
+		el.OnClick(onClick)
+	}
+	return el.Children(func() {
+		if showDot != nil {
+			ui.Show(showDot, func() {
+				ui.Box().PassThrough(true).Style(
+					s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+					ui.LiveOpacity(func() float32 { return 0.55 + 0.45*pulse.Get() }),
+					s.Dynamic(func() s.Attr {
+						t := BadgeAccent
+						if tone != nil {
+							t = tone()
+						}
+						_, _, fg := badgeColors(st.Palette.Get(), t)
+						return s.Background(fg)
+					}),
+				)
+			})
+		}
+		ui.Text(text).Style(s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(motion.TextMorph)
+		ui.Icon(icons.ChevronRight.SVG()).PassThrough(true).Style(
+			s.Opacity(0.72), s.NoShrink(true),
+			s.Dynamic(func() s.Attr {
+				sz := max(11, st.Controls.Get().InlineIcon-1)
+				return s.Of(s.Width(sz), s.Height(sz))
+			}),
+		)
+	})
+}
+
+// FeatureTile renders a studio capability card used in the About page bento grid.
+func FeatureTile(st *theme.Store, icon icons.Name, title, note string) ui.Element {
+	return ui.Column().Style(
+		s.Grow(1), s.Basis(0), s.MinWidth(0),
+		s.Padding(theme.Space16), s.Gap(theme.Space10),
+		s.BorderWidth(theme.Rim),
+		ui.Animate(motion.Control),
+		s.Dynamic(func() s.Attr {
+			p := st.Palette.Get()
+			m := st.Controls.Get()
+			return s.Of(
+				s.Radius(m.PanelRadius),
+				s.Background(p.Surface.Inset),
+				s.BorderColor(p.Border.Subtle),
+				s.Hover(s.BorderColor(p.Border.Default)),
+			)
+		}),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
+			ui.Box().Style(
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				ui.Animate(motion.ThemeSurface),
+				s.Dynamic(func() s.Attr {
+					p := st.Palette.Get()
+					m := st.Controls.Get()
+					d := m.InlineHeight + theme.Space04
+					return s.Of(
+						s.Width(d), s.Height(d), s.Radius(m.Radius),
+						s.Background(p.Accent.Hint),
+						s.BorderWidth(theme.Rim), s.BorderColor(p.Accent.Foreground.Alpha(0.24)),
+					)
+				}),
+			).Children(func() {
+				ui.Icon(icon.SVG()).Style(s.Dynamic(func() s.Attr {
+					sz := st.Controls.Get().RowIcon
+					return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.Palette.Get().Accent.Foreground))
+				}))
+			})
+			Label(st, title, theme.TextLabel, false).Style(s.FontWeight(s.Semibold), s.MinWidth(0))
+		})
+		ui.Text(note).Style(
+			s.Width(s.Fill),
+			ui.Animate(motion.ThemeSurface),
+			s.Dynamic(func() s.Attr {
+				sz := st.Settings.Get().UIFontSize
+				return s.Of(
+					s.FontSize(theme.TextSmall.Size(sz)),
+					s.FixedLineHeight(theme.TextSmall.LineHeight(sz)+3),
+					s.TextColor(st.Palette.Get().Text.Muted),
+				)
+			}),
+		)
 	})
 }
 

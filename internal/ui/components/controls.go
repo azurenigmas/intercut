@@ -23,19 +23,19 @@ const (
 	BadgeDanger
 )
 
-// Badge draws a quiet, crisp pill tag whose tone may be static.
+// Badge draws a typographic status tag whose tone may be static.
 func Badge[T ui.StringValue](st *theme.Store, text T, tone BadgeTone) ui.Element {
 	return DynamicBadge(st, text, func() BadgeTone { return tone })
 }
 
-// DynamicBadge draws a semantic pill tag whose tone updates reactively in Oklab.
+// DynamicBadge draws a typographic status tag: tone-colored caption text with
+// no capsule, so tags such as 官方 or 比赛二路 sit inline with the names they
+// qualify.
 func DynamicBadge[T ui.StringValue](st *theme.Store, text T, tone func() BadgeTone) ui.Element {
 	return ui.Row().
 		Style(
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Padding(0, theme.Space08),
-			s.BorderWidth(theme.Rim),
 			s.NoShrink(true),
 			ui.Animate(motion.ThemeSurface),
 		).
@@ -43,12 +43,9 @@ func DynamicBadge[T ui.StringValue](st *theme.Store, text T, tone func() BadgeTo
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			sz := st.Settings.Get().UIFontSize
-			bg, border, fg := badgeColors(p, tone())
+			_, _, fg := badgeColors(p, tone())
 			return s.Of(
 				s.Height(m.BadgeHeight),
-				s.Radius(m.BadgeHeight/2),
-				s.Background(bg),
-				s.BorderColor(border),
 				s.TextColor(fg),
 				s.FontSize(theme.TextCaption.Size(sz)),
 				s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
@@ -223,7 +220,7 @@ func Stepper(st *theme.Store, opts StepperOptions) ui.Element {
 				OnClick: opts.OnDec,
 			})
 			ui.Text(opts.Value).Style(
-				s.Font(theme.MonoFontFamily),
+				s.Font(theme.FigureFontFamily),
 				s.FontFeatures("tnum"),
 				s.MinWidth(32),
 				s.TextAlign(s.Center),
@@ -483,9 +480,9 @@ func AccentSwatches(st *theme.Store) ui.Element {
 					Tooltip(a.Label()).
 					OnClick(func() { st.SetAccent(a) }).
 					Style(
-						s.Width(26),
-						s.Height(26),
-						s.Radius(13),
+						s.Width(24),
+						s.Height(24),
+						s.Radius(12),
 						s.Align(s.Center),
 						s.Justify(s.Center),
 						s.Cursor(s.CursorPointer),
@@ -497,9 +494,9 @@ func AccentSwatches(st *theme.Store) ui.Element {
 						ui.Show(isChosen, func() {
 							ui.Box().Style(
 								s.Position(s.Absolute),
-								s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-								s.Radius(13),
-								s.BorderWidth(1.5),
+								s.Left(0), s.Top(0), s.Width(24), s.Height(24),
+								s.Radius(12),
+								s.BorderWidth(1.6),
 								ui.Animate(ringTrans),
 								s.Dynamic(func() s.Attr {
 									p := st.Palette.Get()

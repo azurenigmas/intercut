@@ -97,6 +97,8 @@ func View(st *State) {
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		switch {
+		case st.versionOpen.Peek():
+			st.versionOpen.Set(false)
 		case st.accountsOpen.Peek():
 			st.accountsOpen.Set(false)
 		case st.pasteHint.Peek() != "":
@@ -132,6 +134,12 @@ func View(st *State) {
 
 	// The root fills the content area. Its measured size would arrive one layout late.
 	viewport := c.Size().Get
+	// Links drop onto Home, Stage and Preferences only, never under a dialog.
+	canDrop := func() bool {
+		p := st.Page.Peek()
+		return (p == Home || p == Stage || p == Preferences) && !st.FullScreen.Peek() && st.guide.Peek() < 0 &&
+			!st.accountsOpen.Peek() && !st.versionOpen.Peek() && !st.blockStageImport()
+	}
 	drop := transfer.DropOptions{Formats: []transfer.Format{transfer.URIList, transfer.Text, transfer.FileList}, Operations: transfer.Copy | transfer.Move}
 	root := ui.Box().OnPointerMove(func(x, y float32) {
 		st.pointer = ui.Point{X: x, Y: y}
@@ -155,8 +163,8 @@ func View(st *State) {
 			return
 		}
 		wake()
-	}).OnDataDragOver(func(_ transfer.Offer, in bool) { st.dragOver.Set(in && st.guide.Peek() < 0 && !st.blockStageImport()) }).OnFileDragMove(st.dropAt.Set).OnDataDrop(drop, func(d transfer.Drop) {
-		if st.FullScreen.Peek() || st.guide.Peek() >= 0 || st.blockStageImport() {
+	}).OnDataDragOver(func(_ transfer.Offer, in bool) { st.dragOver.Set(in && canDrop()) }).OnFileDragMove(st.dropAt.Set).OnDataDrop(drop, func(d transfer.Drop) {
+		if !canDrop() {
 			return
 		}
 		if raw := dropText(d); raw != "" {
@@ -191,6 +199,7 @@ func View(st *State) {
 
 	importToasts(st, viewport)
 	accountDialog(st)
+	versionDialog(ctx, st)
 	root.Children(func() {
 		// Single shared full-window radial backdrop for Home, Stage standby,
 		// and Onboarding so transitions never stack or repaint duplicate backdrops.

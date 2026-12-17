@@ -2,8 +2,12 @@ package theme
 
 // Reference typography families on Windows 11 with crisp CJK fallback.
 const (
-	UIFontFamily   = "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif"
+	UIFontFamily   = "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif"
 	MonoFontFamily = "Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"
+	// FigureFontFamily sets clocks, scores and counts in the UI face with
+	// tabular numerals (pair with FontFeatures("tnum")), so figures align
+	// without the code-editor look of a monospace face.
+	FigureFontFamily = "Segoe UI Variable Display, Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif"
 )
 
 // Reference UI size and bounds.

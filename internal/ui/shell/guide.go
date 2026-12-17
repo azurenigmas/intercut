@@ -189,7 +189,7 @@ func guideView(st *State) {
 						components.Wordmark(st.Theme, nil).Style(s.Width(76), s.AspectRatio(signatureAspect))
 						spacer()
 						ui.Text(func() string { return fmt.Sprintf("%02d / %02d", index()-t.first+1, total) }).Style(
-							s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"),
+							s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"),
 							s.Dynamic(func() s.Attr {
 								sz := st.Theme.Settings.Get().UIFontSize
 								return s.Of(
@@ -448,7 +448,7 @@ func (t *guideTrial) pick(step int) {
 				}, theme.TextSmall, false).Style(s.FontWeight(s.Medium))
 				if step == 0 {
 					ui.Text(func() string { return fmt.Sprintf("%d / 2", len(d.Workspace.Get().Library)) }).Style(
-						s.Font(theme.MonoFontFamily), s.FontFeatures("tnum"),
+						s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"),
 						s.Dynamic(func() s.Attr {
 							sz := d.Theme.Settings.Get().UIFontSize
 							return s.Of(s.FontSize(theme.TextCaption.Size(sz)), s.TextColor(d.Theme.Palette.Get().Text.Muted))

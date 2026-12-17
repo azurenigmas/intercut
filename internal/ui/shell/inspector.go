@@ -19,23 +19,17 @@ var fontSizeTiers = [...]float32{12, 14, 16}
 func settingsGroup(delay time.Duration, fn func()) {
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Gap(theme.Space10),
+		s.Gap(theme.Space08),
 		ui.Animate(motion.StagedContent(motion.Normal, delay)),
 		s.Enter(s.Opacity(0), s.Y(10)),
-		s.Exit(s.Opacity(0), s.Y(8)),
+		s.Exit(s.Opacity(0), s.Y(6)),
 	).Children(fn)
 }
 
 func appearanceSettings(st *State) {
-	components.SectionHeader(st.Theme, "外观与材质", "Starfield · Cosmofi")
+	components.SectionHeader(st.Theme, "外观", "")
 	components.InsetWell(st.Theme, func() {
-		components.SettingRow(st.Theme, "强调色系", "应用于首页、控件与选中状态", func() {
-			components.Badge(st.Theme, func() string {
-				return st.Theme.Settings.Get().Accent.Label()
-			}, components.BadgeAccent)
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Padding(theme.Space02, 0)).Children(func() {
+		components.SettingRow(st.Theme, "强调色", "应用于首页、控件与选中状态", func() {
 			components.AccentSwatches(st.Theme)
 		})
 
@@ -105,12 +99,20 @@ func qualitySelectorNamed(store *theme.Store, label, first string, q func() stri
 	})
 	components.CompactSegmented(store, selected, label, []components.SegmentItem{{Label: first}, {Label: "低"}, {Label: "中"}, {Label: "高"}}).Style(s.Width(s.Fill))
 }
-func systemSettings(st *State) {
+
+func playbackAndStageSettings(st *State) {
+	components.SectionHeader(st.Theme, "播放与舞台", "")
 	components.InsetWell(st.Theme, func() {
-		components.Label(st.Theme, "清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-		globalQuality(st, st.Theme)
-	})
-	components.InsetWell(st.Theme, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08), s.Padding(theme.Space04, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				components.Label(st.Theme, "默认清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+				components.Label(st.Theme, func() string {
+					return qualityTierName(st.Workspace.Get().Settings.Quality)
+				}, theme.TextCaption, true)
+			})
+			globalQuality(st, st.Theme)
+		})
+		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "剪贴板链接监听", "复制虎牙 / 斗鱼 / 抖音 / B站链接自动识别", func() {
 			components.Switch(st.Theme, st.ClipboardWatch, "剪贴板链接监听")
 		})
@@ -129,6 +131,43 @@ func systemSettings(st *State) {
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "显示技术图表", "同步波形、时间差、导播时间轨和响度表", func() {
 			components.Switch(st.Theme, st.diagnostics, "显示技术图表")
+		})
+	})
+}
+
+func accountSettingsSection(st *State) {
+	if st.Accounts == nil {
+		return
+	}
+	components.SectionHeader(st.Theme, "平台账号", "")
+	components.InsetWell(st.Theme, func() {
+		components.SettingRow(st.Theme, "直播平台登录", "管理虎牙、斗鱼、抖音与 B 站的本机登录状态", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
+				ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Gap(theme.Space06), s.Opacity(0.68)).Children(func() {
+					for _, k := range []platform.Kind{platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili} {
+						ui.Image(platformIcon(k).SVG()).Style(s.Dynamic(func() s.Attr {
+							d := st.Theme.Controls.Get().InlineIcon + theme.Space02
+							return s.Of(s.Width(d), s.Height(d))
+						}))
+					}
+				})
+				components.Button(st.Theme, components.ButtonOptions{
+					Label:   "管理账号",
+					OnClick: func() { st.accountsOpen.Set(true) },
+				})
+			})
+		})
+	})
+}
+
+func guideSettingsSection(st *State) {
+	components.SectionHeader(st.Theme, "帮助与指南", "")
+	components.InsetWell(st.Theme, func() {
+		components.SettingRow(st.Theme, "观赛指南", "重新体验选主播、建组与自动导播流程", func() {
+			components.Button(st.Theme, components.ButtonOptions{
+				Label:   "重新开始",
+				OnClick: func() { st.startTrial(0) },
+			})
 		})
 	})
 }
@@ -157,25 +196,12 @@ func sections(ctx context.Context, st *State, nav navigation) {
 						return
 					}
 					scrollPage(st.Theme, func() {
-						components.SectionHeader(st.Theme, "入门体验", "")
-						components.InsetWell(st.Theme, func() {
-							components.SettingRow(st.Theme, "观赛指南", "试用选主播、建组与自动导播", func() {
-								components.Button(st.Theme, components.ButtonOptions{Label: "重新开始", OnClick: func() { st.startTrial(0) }})
-							})
-						})
 						if st.Accounts != nil {
-							components.InsetWell(st.Theme, func() {
-								components.SettingRow(st.Theme, "平台账号", "管理本机的直播平台登录状态", func() {
-									components.Button(st.Theme, components.ButtonOptions{Label: "管理账号", OnClick: func() { st.accountsOpen.Set(true) }})
-								})
-							})
+							settingsGroup(0, func() { accountSettingsSection(st) })
 						}
-						if st.Updater != nil {
-							updateSettings(ctx, st)
-						}
-						appearanceSettings(st)
-						components.SectionHeader(st.Theme, "播放与导入", "")
-						systemSettings(st)
+						settingsGroup(40*time.Millisecond, func() { appearanceSettings(st) })
+						settingsGroup(80*time.Millisecond, func() { guideSettingsSection(st) })
+						settingsGroup(120*time.Millisecond, func() { playbackAndStageSettings(st) })
 					})
 				})
 			})
@@ -221,49 +247,34 @@ var aboutFeatures = [...]aboutFeature{
 }
 
 func aboutView(st *State) {
-	c := ui.Current()
 	ink, _ := motion.Intro()
-	taps := 0
-	var resetTap func()
-	ui.OnCleanup(func() {
-		if resetTap != nil {
-			resetTap()
-		}
-	})
-	tapVersion := func() {
-		if resetTap != nil {
-			resetTap()
-		}
-		taps++
-		if taps >= 5 {
-			taps = 0
-			st.setPage(Specimen)
-			return
-		}
-		resetTap = c.After(2*time.Second, func() {
-			taps = 0
-			resetTap = nil
-		})
-	}
 
 	scrollPage(st.Theme, func() {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space20),
-			s.Padding(theme.Space16, 0, theme.Space16, 0),
+			s.Padding(theme.Space12, 0, theme.Space16, 0),
 		).Children(func() {
-			// Hero wordmark + identity + restrained beta badge
+			// Hero wordmark + tagline + interactive version/update capsule
 			ui.Column().Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
 				ui.Animate(motion.StagedContent(motion.Normal, 0)),
 				s.Enter(s.Opacity(0), s.Y(theme.Space08)),
 			).Children(func() {
 				components.Wordmark(st.Theme, ink).Style(s.Width(240), s.AspectRatio(signatureAspect))
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 					components.Label(st.Theme, "多源智能交叉剪辑观赛播放器", theme.TextBody, false).Style(s.FontWeight(s.Medium))
-					components.BadgeButton(st.Theme, "版本信息", buildVersion(st), components.BadgeAccent, tapVersion)
+					components.VersionCapsule(
+						st.Theme,
+						"版本信息",
+						"查看版本信息与软件更新",
+						func() string { return versionCapsuleText(st) },
+						func() components.BadgeTone { return versionCapsuleTone(st) },
+						func() bool { return versionCapsuleDot(st) },
+						func() { st.versionOpen.Set(true) },
+					)
 				})
 				ui.Text("将虎牙、斗鱼、抖音与 B 站的多路二路解说在本地完成时轴同步、语音切句与响度平衡，合成为一路连贯自然的“你一句、我一句”沉浸观赛体验。").Style(
-					s.MaxWidth(468),
+					s.MaxWidth(484),
 					s.TextAlign(s.Center),
 					ui.Animate(motion.ThemeSurface),
 					s.Dynamic(func() s.Attr {
@@ -277,75 +288,44 @@ func aboutView(st *State) {
 				)
 			})
 
-			// Core capabilities card
+			// 2x2 studio capabilities bento grid
 			ui.Column().Style(
-				s.Width(s.Fill),
+				s.Width(s.Fill), s.Gap(theme.Space10),
 				ui.Animate(motion.StagedContent(motion.Normal, 60*time.Millisecond)),
 				s.Enter(s.Opacity(0), s.Y(theme.Space10)),
 			).Children(func() {
-				components.InsetWell(st.Theme, func() {
-					for i, f := range aboutFeatures {
-						if i > 0 {
-							components.HairlineH(st.Theme)
+				for row := 0; row < len(aboutFeatures); row += 2 {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Stretch)).Children(func() {
+						for col := 0; col < 2 && row+col < len(aboutFeatures); col++ {
+							f := aboutFeatures[row+col]
+							components.FeatureTile(st.Theme, f.icon, f.title, f.note)
 						}
-						feat := f
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space12), s.Padding(theme.Space06, 0)).Children(func() {
-							ui.Box().Style(
-								s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-								s.Dynamic(func() s.Attr {
-									p := st.Theme.Palette.Get()
-									m := st.Theme.Controls.Get()
-									d := m.InlineHeight + theme.Space04
-									return s.Of(
-										s.Width(d), s.Height(d), s.Radius(m.Radius),
-										s.Background(p.Accent.Hint),
-										s.BorderWidth(theme.Rim), s.BorderColor(p.Accent.Foreground.Alpha(0.22)),
-									)
-								}),
-							).Children(func() {
-								ui.Icon(feat.icon.SVG()).Style(s.Dynamic(func() s.Attr {
-									sz := st.Theme.Controls.Get().RowIcon
-									return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.Theme.Palette.Get().Accent.Foreground))
-								}))
-							})
-							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space02)).Children(func() {
-								components.Label(st.Theme, feat.title, theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-								ui.Text(feat.note).Style(
-									s.MaxLines(2),
-									ui.Animate(motion.ThemeSurface),
-									s.Dynamic(func() s.Attr {
-										sz := st.Theme.Settings.Get().UIFontSize
-										return s.Of(
-											s.FontSize(theme.TextSmall.Size(sz)),
-											s.FixedLineHeight(theme.TextSmall.LineHeight(sz)+2),
-											s.TextColor(st.Theme.Palette.Get().Text.Muted),
-										)
-									}),
-								)
-							})
-						})
-					}
-				})
+					})
+				}
 			})
 
-			// Footer platform strip
+			// Footer platform & local-first strip
 			ui.Column().Style(
-				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space08), s.Padding(theme.Space04, 0, 0, 0),
+				s.Width(s.Fill),
 				ui.Animate(motion.StagedContent(motion.Normal, 110*time.Millisecond)),
 				s.Enter(s.Opacity(0), s.Y(theme.Space08)),
 			).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space16)).Children(func() {
-					for _, k := range []platform.Kind{platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili} {
-						ui.Image(platformIcon(k).SVG()).Tooltip(platformName(k)).Style(
-							s.Opacity(0.82),
-							s.Dynamic(func() s.Attr {
-								d := st.Theme.Controls.Get().Icon + theme.Space04
-								return s.Of(s.Width(d), s.Height(d))
-							}),
-						)
-					}
-				})
-				components.Label(st.Theme, "纯本地个人观赛工具 · 虎牙 / 斗鱼 / 抖音 / B站直播", theme.TextCaption, true)
+				components.InsetWell(st.Theme, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
+							for _, k := range []platform.Kind{platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili} {
+								ui.Image(platformIcon(k).SVG()).Tooltip(platformName(k)).Style(
+									s.Opacity(0.85),
+									s.Dynamic(func() s.Attr {
+										d := st.Theme.Controls.Get().Icon + theme.Space02
+										return s.Of(s.Width(d), s.Height(d))
+									}),
+								)
+							}
+						})
+						components.Label(st.Theme, "纯本地个人观赛工具 · 虎牙 / 斗鱼 / 抖音 / B站直播", theme.TextCaption, true)
+					})
+				}).Style(s.Width(s.Fill))
 			})
 		})
 	})

@@ -244,6 +244,16 @@ var (
 		Pose:         true,
 		ExitDuration: 180 * time.Millisecond,
 	}
+
+	// StandbySlide crossfades rotating stage standby slates with an optical
+	// focus pull and gentle vertical settle.
+	StandbySlide = &ui.Transition{
+		Animation:    Glide(Panel),
+		Opacity:      true,
+		Pose:         true,
+		ExitDuration: 220 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+	}
 )
 
 // Content transition presets for rolling numbers, symbol replacements, and
@@ -326,6 +336,15 @@ func StagedContent(duration, delay time.Duration) *ui.Transition {
 	}
 }
 
+// DwellRamp builds a linear non-motion fill animation for a carousel dwell bar.
+func DwellRamp(duration time.Duration) ui.Animation {
+	return ui.Animation{
+		Duration:  duration,
+		Ease:      ui.Linear,
+		NonMotion: true,
+	}
+}
+
 // NewPulse creates a continuous NonMotion breathing opacity animation for live
 // status indicators.
 func NewPulse() *ui.Animated {
@@ -335,3 +354,37 @@ func NewPulse() *ui.Animated {
 		{At: 1800 * time.Millisecond, Value: 1.0, Ease: ui.EaseInOut},
 	}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
 }
+
+// Pure 2D GPU-affine standby card throw and minimal indicator transitions.
+// Avoids 3D projective passes and blur so transitions stay locked at 120fps.
+var (
+	// StandbyCardThrow swings standby cards along a playful 2D kinetic arc
+	// (X, Y, Rotate, Scale, Opacity) with crisp magnetic settle.
+	StandbyCardThrow = &ui.Transition{
+		Animation: ui.Animation{
+			Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.14},
+			Oklab:  true,
+		},
+		Opacity:      true,
+		Pose:         true,
+		ExitDuration: 190 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+	}
+
+	// DeckIndicator glides the active dot capsule expansion cleanly.
+	DeckIndicator = &ui.Transition{
+		Animation: Settle(260 * time.Millisecond),
+		Width:     true,
+		Colors:    true,
+		Opacity:   true,
+	}
+
+	// DeckArrowReveal fades and slides the prev/next arrows when hovering the dot strip.
+	DeckArrowReveal = &ui.Transition{
+		Animation:    Glide(180 * time.Millisecond),
+		Opacity:      true,
+		Pose:         true,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseOut,
+	}
+)

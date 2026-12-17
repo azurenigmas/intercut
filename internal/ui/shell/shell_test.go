@@ -316,7 +316,7 @@ func TestAccentScalePropagationAndLabNavigation(t *testing.T) {
 	tt.ClickAt(ui.Point{X: 60, Y: 180})
 	tt.Advance(time.Second)
 
-	click(t, tt, "翠生")
+	click(t, tt, "青色")
 	tt.Advance(400 * time.Millisecond)
 	if st.Theme.Settings.Peek().Accent != theme.Life {
 		t.Fatalf("accent did not switch to Life: %v", st.Theme.Settings.Peek().Accent)
@@ -342,8 +342,13 @@ func TestAccentScalePropagationAndLabNavigation(t *testing.T) {
 	if !tt.HasText("测试版") || !tt.HasText("毫秒级多源同步") || tt.HasText("设计与动效") || tt.HasText("打开实验室") {
 		t.Fatalf("about page mismatch: texts=%q", tt.Texts())
 	}
+	click(t, tt, "版本信息")
+	tt.Advance(400 * time.Millisecond)
+	if !st.versionOpen.Peek() || !tt.HasText("版本与更新") {
+		t.Fatalf("version dialog did not open from About capsule: texts=%q", tt.Texts())
+	}
 	for range 5 {
-		click(t, tt, "版本信息")
+		click(t, tt, "当前版本号")
 	}
 	tt.Advance(time.Second)
 	if st.Page.Peek() != Specimen || !tt.HasText("Intercut 设计系统与动效实验室") || !tt.HasText("3D 光学透视卡") {

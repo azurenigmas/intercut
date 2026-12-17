@@ -35,8 +35,11 @@ type State struct {
 	rooms           []config.Caster
 	Accounts        AccountService
 	Updater         UpdateService
+	Schedule        ScheduleService
 	updateState     *ui.Signal[UpdateSnapshot]
+	scheduleState   *ui.Signal[ScheduleSnapshot]
 	accountsOpen    *ui.Signal[bool]
+	versionOpen     *ui.Signal[bool]
 	firstGuide      bool
 	guide           *ui.Signal[int]
 	diagnostics     *ui.Signal[bool]
@@ -131,9 +134,11 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 	blank := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	appearance := theme.NewStore(initial)
 	st := &State{
-		accountsOpen: ui.NewSignal(false),
-		updateState:  ui.NewSignal(UpdateSnapshot{}),
-		guide:        ui.NewSignal(-1), diagnostics: ui.NewSignal(prefs != nil && prefs.Diagnostics), pasteHint: ui.NewSignal(""),
+		accountsOpen:  ui.NewSignal(false),
+		versionOpen:   ui.NewSignal(false),
+		updateState:   ui.NewSignal(UpdateSnapshot{}),
+		scheduleState: ui.NewSignalFunc(ScheduleSnapshot{}, nil),
+		guide:         ui.NewSignal(-1), diagnostics: ui.NewSignal(prefs != nil && prefs.Diagnostics), pasteHint: ui.NewSignal(""),
 		FullScreen:     ui.NewSignal(false),
 		fullExitShown:  ui.NewSignal(false),
 		fullExitHover:  ui.NewSignal(false),
@@ -180,9 +185,14 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 	// An isolated non-match reader is the current direct feed. A non-match
 	// background reader in a healthy pool must never lock the whole dock.
 	st.exclusiveRoom = ui.NewMemo(func() string {
-		statuses := st.Status.Get()
-		if len(statuses) == 1 && !statuses[0].Lost && statuses[0].Content == content.NonMatch {
-			return statuses[0].ID
+		var alive []live.Status
+		for _, v := range st.Status.Get() {
+			if !v.Lost {
+				alive = append(alive, v)
+			}
+		}
+		if len(alive) == 1 && alive[0].Content == content.NonMatch {
+			return alive[0].ID
 		}
 		return ""
 	})
@@ -261,6 +271,9 @@ func (st *State) countSources() int {
 }
 
 func (st *State) setPage(page Page) {
+	if page != About {
+		st.versionOpen.Set(false)
+	}
 	if page != Stage {
 		st.closePaste()
 		st.InspectorOpen.Set(false)

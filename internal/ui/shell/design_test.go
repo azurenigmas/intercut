@@ -18,7 +18,7 @@ func TestSharedNoticeStyles(t *testing.T) {
 			t.Fatalf("%s: shared notification surface and title required", name)
 		}
 	}
-	for _, name := range []string{"accounts.go", "scan.go"} {
+	for _, name := range []string{"accounts.go", "scan.go", "updater.go"} {
 		data, err := os.ReadFile(name)
 		if err != nil || !strings.Contains(string(data), "components.DialogTitle(") {
 			t.Fatalf("%s: use shared dialog title", name)

@@ -88,7 +88,11 @@ func (v *roomPresence) watch(ctx context.Context, st *State, candidates func() [
 				continue
 			}
 			pending = append(pending, r)
-			v.presence(key).Set(platform.Checking)
+			// Only a room never checked shows 检测中. Rechecks keep the last result
+			// so rows do not drop out of the join list every minute.
+			if p := v.presence(key); p.Peek() == platform.Unknown {
+				p.Set(platform.Checking)
+			}
 		}
 		list = pending
 		again := c.After(time.Minute, func() { v.refresh.Update(func(n int) int { return n + 1 }) })

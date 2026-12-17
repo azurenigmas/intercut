@@ -166,7 +166,7 @@ func (v *libraryView) library(ctx context.Context) {
 		q := strings.ToLower(strings.TrimSpace(query.Get()))
 		for _, e := range v.rooms() {
 			k := casterKey(e)
-			if filter.Get() != 0 && e.Platform != platforms[filter.Get()] || online.Get() && v.presence(k).Get() != platform.Online || !strings.Contains(strings.ToLower(e.Name+" "+e.RoomID), q) {
+			if filter.Get() != 0 && e.Platform != platforms[filter.Get()] || online.Get() && v.status(e) != platform.Online || !strings.Contains(strings.ToLower(e.Name+" "+e.RoomID), q) {
 				continue
 			}
 			keys = append(keys, k)
