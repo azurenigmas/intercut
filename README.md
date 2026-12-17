@@ -5,13 +5,12 @@
 <h1 align="center">Intercut</h1>
 
 <p align="center">
-  Windows 本地多路赛事解说智能导播播放器
+  本地多路赛事解说智能导播播放器
 </p>
 
 <p align="center">
   <a href="https://github.com/azurenigmas/intercut/actions/workflows/ci.yml"><img src="https://github.com/azurenigmas/intercut/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Go-1.27.3-00ADD8?logo=go&logoColor=white" alt="Go 1.27.3">
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6" alt="Windows x64">
   <img src="https://img.shields.io/badge/CGO-disabled-4c1" alt="CGO Disabled">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
 </p>
@@ -42,10 +41,10 @@ flowchart LR
 
 ## 从源码启动
 
-环境要求：Windows x64、Git Bash、Go 1.27.3、Python 3，以及 PATH 中的 `ffmpeg`、`ffprobe`。
+环境要求：Go 1.27.3、Python 3、Bash，以及 PATH 中的 `ffmpeg`、`ffprobe`。
 
 ```sh
-# 1. 生成 Windows 图标与版本资源
+# 1. 生成图标与版本资源（按需）
 python scripts/gen-winres.py
 
 # 2. 启动桌面客户端（试运行可加 -silent 禁用声音设备输出）
