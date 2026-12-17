@@ -161,7 +161,7 @@ func (v *libraryView) library(ctx context.Context) {
 		components.SearchField(st.Theme, query, "搜索主播或房间号")
 		components.CompactSegmented(st.Theme, filter, "平台", items).Style(s.Width(s.Percent(58)))
 	})
-	keys := func() []string {
+	keys := ui.NewMemoFunc(func() []string {
 		var keys []string
 		q := strings.ToLower(strings.TrimSpace(query.Get()))
 		for _, e := range v.rooms() {
@@ -172,7 +172,7 @@ func (v *libraryView) library(ctx context.Context) {
 			keys = append(keys, k)
 		}
 		return keys
-	}
+	}, slices.Equal[[]string]).Get
 	ui.Show(func() bool { return len(keys()) == 0 }, func() {
 		components.Label(st.Theme, func() string {
 			if len(v.rooms()) == 0 {
@@ -246,8 +246,8 @@ func (v *libraryView) room(key string) {
 						s.Overflow(s.Clip),
 						s.NoShrink(true),
 						ui.Animate(motion.PillReveal),
-						s.Enter(s.Width(0), s.Opacity(0), s.Scale(0.76), s.Blur(4)),
-						s.Exit(s.Width(0), s.Opacity(0), s.Scale(0.76), s.Blur(4)),
+						s.Enter(s.Width(0), s.Opacity(0), s.Scale(0.76)),
+						s.Exit(s.Width(0), s.Opacity(0), s.Scale(0.76)),
 					).Children(func() {
 						components.Badge(st.Theme, "直播中", components.BadgeSuccess)
 					})

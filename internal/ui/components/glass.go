@@ -231,8 +231,8 @@ func StagePill(st *theme.Store, label, tooltip string, onClick func(), body func
 		s.BorderWidth(0),
 		s.Background(s.Transparent),
 		ui.Animate(motion.DepthOverlay),
-		s.Enter(s.Opacity(0), s.X(-6), s.Blur(4)),
-		s.Exit(s.Opacity(0), s.Blur(4)),
+		s.Enter(s.Opacity(0), s.X(-6), s.Scale(0.96)),
+		s.Exit(s.Opacity(0), s.Scale(0.96)),
 		s.Dynamic(func() s.Attr {
 			m := st.Controls.Get()
 			sz := st.Settings.Get().UIFontSize

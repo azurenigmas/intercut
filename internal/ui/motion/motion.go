@@ -345,16 +345,6 @@ func DwellRamp(duration time.Duration) ui.Animation {
 	}
 }
 
-// NewPulse creates a continuous NonMotion breathing opacity animation for live
-// status indicators.
-func NewPulse() *ui.Animated {
-	return ui.Keyframes([]ui.Keyframe{
-		{At: 0, Value: 1.0},
-		{At: 900 * time.Millisecond, Value: 0.35, Ease: ui.EaseInOut},
-		{At: 1800 * time.Millisecond, Value: 1.0, Ease: ui.EaseInOut},
-	}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
-}
-
 // Pure 2D GPU-affine standby card throw and minimal indicator transitions.
 // Avoids 3D projective passes and blur so transitions stay locked at 120fps.
 var (
@@ -377,6 +367,13 @@ var (
 		Width:     true,
 		Colors:    true,
 		Opacity:   true,
+	}
+
+	// DeckHeight smoothly glides the stacked standby deck height across cards
+	// so pagination dots never snap vertically between slides.
+	DeckHeight = &ui.Transition{
+		Animation: Glide(Normal),
+		Height:    true,
 	}
 
 	// DeckArrowReveal fades and slides the prev/next arrows when hovering the dot strip.

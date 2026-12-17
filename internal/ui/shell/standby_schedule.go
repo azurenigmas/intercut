@@ -191,10 +191,8 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 	travelDir := 1
 	hoverCard := ui.NewSignal(false)
 	hoverDots := ui.NewSignal(false)
-	// Mouse swipe: the card follows the pointer, then flips or springs back.
+	// Mouse swipe: each card keeps its own drag state so exiting and entering cards never collide.
 	dragging := ui.NewSignal(false)
-	dragOffset := ui.NewSignal(ui.Point{})
-	flip := 0 // -1 previous, 1 next, set by Snap and read by OnDragEnd
 	nowTick := ui.NewSignal(time.Now().In(beijingZone))
 	// Group chips load only members confirmed live, like the dock's group view.
 	groupPresence := newRoomPresence()
@@ -451,36 +449,12 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 						}
 						return true
 					}).
-					Draggable(dragOffset, ui.DraggableOptions{
-						Axis:     s.Horizontal,
-						Dragging: dragging,
-						// Snap sees where the throw would carry the card. Past 15% of the card
-						// width it flips; otherwise the card springs back to rest.
-						Snap: func(p ui.Point) ui.Point {
-							flip = 0
-							if st.Page.Peek() == Stage && ui.Untrack(st.stageIdle) && !st.dragOver.Peek() &&
-								math.Abs(float64(p.X)) > float64(ui.Untrack(cardWidth))*0.15 {
-								if p.X < 0 {
-									flip = 1
-								} else {
-									flip = -1
-								}
-							}
-							return ui.Point{}
-						},
-						OnDragEnd: func(ui.Point) {
-							if d := flip; d != 0 {
-								flip = 0
-								stepSlide(d)
-							}
-						},
-					}).
 					Style(
 						s.Align(s.Center),
 						s.Dynamic(func() s.Attr { return s.Width(cardWidth()) }),
 					).
 					Children(func() {
-						ui.Box().Style(s.Width(s.Fill), s.Direction(s.Stacked), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Direction(s.Stacked), s.Align(s.Center), s.Justify(s.Center), ui.Animate(motion.DeckHeight)).Children(func() {
 							ui.DynamicOn(slide.Get, func(idx int) {
 								reduce := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
 								dir := float32(travelDir)
@@ -490,6 +464,9 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 									enterAttr = s.Opacity(0)
 									exitAttr = s.Opacity(0)
 								}
+								dragOffset := ui.NewSignal(ui.Point{})
+								dragShown := ui.NewSignal(ui.Point{})
+								flip := 0
 								effNow := func() time.Time { return standbyEffectiveNow(st.scheduleState.Get(), nowTick.Get()) }
 								ui.Box().Style(
 									s.Width(s.Fill),
@@ -497,14 +474,61 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 									s.Enter(enterAttr),
 									s.Exit(exitAttr),
 								).Children(func() {
-									switch idx {
-									case 0:
-										standbyHubCard(st, groupPresence, narrow, effNow, paste, goToSlide)
-									case 1:
-										standbyTodayCard(st, narrow, effNow)
-									default:
-										standbyUpcomingCard(st, narrow, effNow)
-									}
+									ui.Box().
+										Draggable(dragOffset, ui.DraggableOptions{
+											Axis:     s.Horizontal,
+											Dragging: dragging,
+											Shown:    dragShown,
+											// Snap sees where the throw would carry the card. Past 15% of card width
+											// it commits the flip and holds the exiting offset; otherwise it springs back.
+											Snap: func(p ui.Point) ui.Point {
+												flip = 0
+												if st.Page.Peek() == Stage && ui.Untrack(st.stageIdle) && !st.dragOver.Peek() &&
+													math.Abs(float64(p.X)) > float64(ui.Untrack(cardWidth))*0.15 {
+													if p.X < 0 {
+														flip = 1
+													} else {
+														flip = -1
+													}
+													return ui.Point{X: p.X}
+												}
+												return ui.Point{}
+											},
+											OnDragEnd: func(ui.Point) {
+												if d := flip; d != 0 {
+													flip = 0
+													stepSlide(d)
+												}
+											},
+										}).
+										Style(
+											s.Width(s.Fill),
+											ui.LivePose(func() s.Transform {
+												if reduce {
+													return s.Transform{}
+												}
+												dx := dragShown.Get().X
+												if dx == 0 {
+													return s.Transform{}
+												}
+												w := float32(cardWidth())
+												if w <= 0 {
+													w = 420
+												}
+												rot := max(-3.2, min(3.2, dx/w*3.0))
+												return s.Transform{Rotate: rot}
+											}),
+										).
+										Children(func() {
+											switch idx {
+											case 0:
+												standbyHubCard(st, groupPresence, narrow, effNow, paste, goToSlide)
+											case 1:
+												standbyTodayCard(st, narrow, effNow)
+											default:
+												standbyUpcomingCard(st, narrow, effNow)
+											}
+										})
 								})
 							})
 						})

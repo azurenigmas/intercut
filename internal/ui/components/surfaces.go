@@ -3,6 +3,8 @@
 package components
 
 import (
+	"math"
+
 	"github.com/azurenigmas/intercut/internal/ui/icons"
 	"github.com/azurenigmas/intercut/internal/ui/motion"
 	"github.com/azurenigmas/intercut/internal/ui/theme"
@@ -254,7 +256,6 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 // VersionCapsule renders the About page's interactive version entry pill with
 // reactive update status indication and a subtle trailing chevron.
 func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, tone func() BadgeTone, showDot func() bool, onClick func()) ui.Element {
-	pulse := motion.NewPulse()
 	el := ui.ButtonBase().
 		Label(label).
 		Tooltip(tooltip).
@@ -298,18 +299,14 @@ func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, 
 	return el.Children(func() {
 		if showDot != nil {
 			ui.Show(showDot, func() {
-				ui.Box().PassThrough(true).Style(
-					s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-					ui.LiveOpacity(func() float32 { return 0.55 + 0.45*pulse.Get() }),
-					s.Dynamic(func() s.Attr {
-						t := BadgeAccent
-						if tone != nil {
-							t = tone()
-						}
-						_, _, fg := badgeColors(st.Palette.Get(), t)
-						return s.Background(fg)
-					}),
-				)
+				PulseDot(st, showDot, func() s.Color {
+					t := BadgeAccent
+					if tone != nil {
+						t = tone()
+					}
+					_, _, fg := badgeColors(st.Palette.Get(), t)
+					return fg
+				}, 0.45, false)
 			})
 		}
 		ui.Text(text).Style(s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(motion.TextMorph)
@@ -551,29 +548,52 @@ func DockAmbientGlow(st *theme.Store) ui.Element {
 	)
 }
 
+// PulseDot renders a zero-leak breathing indicator dot. When active is true,
+// it smoothly pulses opacity at AnimationFrameRate(30); when inactive, it
+// renders a quiet static dot with zero frame wakeups.
+func PulseDot(st *theme.Store, active func() bool, color func() s.Color, inactiveAlpha float32, glow bool) ui.Element {
+	dot := ui.Box().PassThrough(true).Style(
+		s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.Empty() {
+			return
+		}
+		col := st.Palette.Peek().Status.Success.Foreground
+		if color != nil {
+			col = ui.Untrack(color)
+		}
+		on := active != nil && ui.Untrack(active)
+		if !on {
+			p.Fill(r, col.Alpha(inactiveAlpha), r.W/2)
+			return
+		}
+		const periodMS = 1800
+		phase := float64(p.Now().UnixMilli()%periodMS) / float64(periodMS)
+		breath := float32(0.5 + 0.5*math.Cos(2*math.Pi*phase))
+		alpha := float32(0.55) + 0.45*breath
+		if glow {
+			halo := ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}
+			p.Fill(halo, col.Alpha(0.22*alpha), halo.W/2)
+		}
+		p.Fill(r, col.Alpha(alpha), r.W/2)
+		p.AnimationFrameRate(30)
+	})
+	ui.Effect(func() {
+		st.Palette.Get()
+		if active != nil {
+			active()
+		}
+		if color != nil {
+			color()
+		}
+		dot.Repaint()
+	})
+	return dot
+}
+
 // LiveDot renders a crisp breathing indicator dot in a semantic or caster color.
 func LiveDot(st *theme.Store, active func() bool, color func() s.Color) ui.Element {
-	pulse := motion.NewPulse()
-	return ui.Box().PassThrough(true).Style(
-		s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-		ui.Animate(motion.ColorGlide),
-		ui.LiveOpacity(func() float32 {
-			if active != nil && active() {
-				return 0.55 + 0.45*pulse.Get()
-			}
-			return 0.45
-		}),
-		s.Dynamic(func() s.Attr {
-			col := st.Palette.Get().Status.Success.Foreground
-			if color != nil {
-				col = color()
-			}
-			if active != nil && active() {
-				return s.Of(s.Background(col), s.Shadow(s.BoxShadow{Blur: 6, Color: col.Alpha(0.55)}))
-			}
-			return s.Background(col)
-		}),
-	)
+	return PulseDot(st, active, color, 0.45, true)
 }
 
 // OnAirBar renders a subtle glowing vertical indicator pill on the leading edge

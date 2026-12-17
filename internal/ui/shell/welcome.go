@@ -17,7 +17,11 @@ func wordWidth(w float32) float32 { return min(354, w*.39) }
 
 func welcomeView(st *State, viewport func() ui.Size, nav navigation) {
 	c := ui.Current()
-	ink, fields := motion.IntroWhen(func() bool { return st.guide.Get() < 0 })
+	var gpuReady func() bool
+	if st.hasWindow {
+		gpuReady = func() bool { return st.gpuReady }
+	}
+	ink, fields := motion.IntroWhen(func() bool { return st.guide.Get() < 0 }, gpuReady)
 	home := func() bool { return st.Page.Get() == Home }
 	scene := components.NewSectorScene(st.Theme, home, nav.expand.Get, fields.Get, nav.homeOpacity)
 	for _, entry := range []struct {

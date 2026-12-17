@@ -104,12 +104,7 @@ func playbackAndStageSettings(st *State) {
 	components.SectionHeader(st.Theme, "播放与舞台", "")
 	components.InsetWell(st.Theme, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08), s.Padding(theme.Space04, 0)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				components.Label(st.Theme, "默认清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-				components.Label(st.Theme, func() string {
-					return qualityTierName(st.Workspace.Get().Settings.Quality)
-				}, theme.TextCaption, true)
-			})
+			components.Label(st.Theme, "默认清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
 			globalQuality(st, st.Theme)
 		})
 		components.HairlineH(st.Theme)

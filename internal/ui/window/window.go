@@ -24,6 +24,7 @@ type Options struct {
 func Open(opts Options) (*mygo.Window, *shell.State) {
 	cfg := opts.Theme.Normalized()
 	st := shell.NewState(cfg, opts.Workspace)
+	st.MarkNativeWindow()
 	st.SetRoster(opts.Roster)
 	st.StartGuideIfNeeded()
 	st.CheckRoom = platform.CheckRoom

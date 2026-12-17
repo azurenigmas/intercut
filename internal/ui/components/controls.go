@@ -75,8 +75,6 @@ func badgeColors(p theme.Palette, tone BadgeTone) (bg, border, fg s.Color) {
 
 // LivePill renders a status capsule with a NonMotion breathing indicator dot.
 func LivePill[T ui.StringValue](st *theme.Store, label T, live func() bool) ui.Element {
-	pulse := motion.NewPulse()
-
 	return ui.Row().
 		Style(
 			s.Align(s.Center),
@@ -111,26 +109,13 @@ func LivePill[T ui.StringValue](st *theme.Store, label T, live func() bool) ui.E
 			)
 		})).
 		Children(func() {
-			ui.Box().
-				Style(
-					s.Width(6),
-					s.Height(6),
-					s.Radius(3),
-					ui.Animate(motion.ColorGlide),
-					ui.LiveOpacity(func() float32 {
-						if live != nil && live() {
-							return pulse.Get()
-						}
-						return 0.65
-					}),
-					s.Dynamic(func() s.Attr {
-						p := st.Palette.Get()
-						if live != nil && live() {
-							return s.Background(p.Status.Success.Foreground)
-						}
-						return s.Background(p.Text.Muted)
-					}),
-				)
+			PulseDot(st, live, func() s.Color {
+				p := st.Palette.Get()
+				if live != nil && live() {
+					return p.Status.Success.Foreground
+				}
+				return p.Text.Muted
+			}, 0.65, false)
 			ui.Text(label).Style(s.SingleLine(true), s.FontFeatures("tnum")).ContentTransition(motion.TextMorph)
 		})
 }
@@ -355,8 +340,8 @@ func NoticePanel(root ui.Element, st *theme.Store) ui.Element {
 		s.Padding(theme.Space12),
 		s.MaxWidth(450),
 		ui.Animate(motion.DepthOverlay),
-		s.Enter(s.Opacity(0), s.Y(-8), s.Blur(6)),
-		s.Exit(s.Opacity(0), s.Y(-8), s.Blur(6)),
+		s.Enter(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
+		s.Exit(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
 		s.Dynamic(func() s.Attr {
 			return s.Radius(st.Controls.Get().PanelRadius)
 		}),

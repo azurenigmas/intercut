@@ -39,8 +39,8 @@ func specimenView(st *State) {
 		fullArea,
 		s.ZIndex(12),
 		ui.Animate(motion.StageView),
-		s.Enter(s.Opacity(0), s.Y(12), s.Blur(8)),
-		s.Exit(s.Opacity(0), s.Y(8), s.Blur(6)),
+		s.Enter(s.Opacity(0), s.Y(12), s.Scale(0.985)),
+		s.Exit(s.Opacity(0), s.Y(8), s.Scale(0.99)),
 		s.Dynamic(func() s.Attr {
 			return s.Background(st.Theme.Palette.Get().Surface.Background)
 		}),

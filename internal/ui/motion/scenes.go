@@ -8,12 +8,14 @@ import (
 
 // The signature writes once per window. Returning keeps the completed strokes.
 func Intro() (ink, fields *ui.Memo[float32]) {
-	return IntroWhen(nil)
+	return IntroWhen(nil, nil)
 }
 
 // IntroWhen starts the signature ink reveal only once ready reports true (e.g.
-// after onboarding closes), so first-time users still see the full stroke reveal.
-func IntroWhen(ready func() bool) (ink, fields *ui.Memo[float32]) {
+// after onboarding closes) and, when gpuReady is provided by a native desktop
+// window, waits for D3D11 acceleration (or a brief software fallback window) so
+// the opening pen-down stroke runs at locked display refresh rate.
+func IntroWhen(ready, gpuReady func() bool) (ink, fields *ui.Memo[float32]) {
 	t := ui.NewTimeline(ui.TimelineOptions{Paused: true})
 	tween := func(at, d time.Duration, ease ui.Easing) *ui.Memo[float32] {
 		return t.Tween(ui.Tween{From: 0, To: 1, Duration: d * time.Millisecond, Ease: ease}, ui.AtTime(at*time.Millisecond))
@@ -22,6 +24,8 @@ func IntroWhen(ready func() bool) (ink, fields *ui.Memo[float32]) {
 	c := ui.Current()
 	var elapsed time.Duration
 	warmFrames := 0
+	gpuWaitFrames := 0
+	gpuSettled := false
 	running := false
 	start := func() {
 		if running || elapsed >= t.Duration() {
@@ -33,10 +37,21 @@ func IntroWhen(ready func() bool) (ink, fields *ui.Memo[float32]) {
 				running = false
 				return false
 			}
-			// Let the initial window layout and surface settle before pen-down.
-			if warmFrames < 3 && !c.Preferences().ReduceMotion {
-				warmFrames++
-				return true
+			if !c.Preferences().ReduceMotion {
+				if gpuReady != nil && !gpuSettled {
+					if ui.Untrack(gpuReady) {
+						gpuSettled = true
+						warmFrames = 0
+					} else if gpuWaitFrames < 15 {
+						gpuWaitFrames++
+						return true
+					}
+				}
+				// Let the initial window layout and GPU surface settle before pen-down.
+				if warmFrames < 3 {
+					warmFrames++
+					return true
+				}
 			}
 			elapsed += min(f.Delta, 20*time.Millisecond)
 			if c.Preferences().ReduceMotion {

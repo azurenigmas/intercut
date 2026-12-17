@@ -654,7 +654,7 @@ func dragOverlay(st *State) {
 				cornerMarks(p, r, 7, col)
 				p.Line(at.X, at.Y-8, at.X, at.Y+8, 1, col)
 				if st.dragOver.Peek() {
-					p.AnimationFrameRate(30)
+					p.AnimationFrame()
 				}
 			})
 		})

@@ -56,6 +56,8 @@ type State struct {
 	Theme          *theme.Store
 	StageTheme     *theme.Store
 	Page           *ui.Signal[Page]
+	hasWindow      bool
+	gpuReady       bool
 	InspectorOpen  *ui.Signal[bool]
 	ViewportWidth  *ui.Signal[int]
 	ViewportHeight *ui.Signal[int]
@@ -236,6 +238,8 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 	}, maps.Equal)
 	return st
 }
+
+func (st *State) MarkNativeWindow() { st.hasWindow = true }
 
 func (st *State) hue(id string) int {
 	if v, ok := st.sourceHues.Get()[id]; ok {

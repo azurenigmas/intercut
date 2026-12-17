@@ -108,6 +108,9 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 // so switching pages or opening the dock never produces brightness shifts or seams.
 func sceneBackdrop(st *State, dragTint bool) {
 	bg := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
+		if st.hasWindow && !st.gpuReady && p.Accelerated() {
+			st.gpuReady = true
+		}
 		pal := st.Theme.Palette.Peek()
 		center := pal.Surface.Stage
 		if dragTint && st.dragOver.Peek() {
@@ -280,8 +283,8 @@ func cameraLayer(st *State) {
 				s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorGrab),
 				ui.Animate(motion.Flight("camera-layer", motion.Panel)),
-				s.Enter(s.Opacity(0), s.Y(10), s.Blur(6)),
-				s.Exit(s.Opacity(0), s.Blur(4)),
+				s.Enter(s.Opacity(0), s.Y(10), s.Scale(0.96)),
+				s.Exit(s.Opacity(0), s.Scale(0.97)),
 				s.Dynamic(func() s.Attr {
 					p := st.StageTheme.Palette.Get()
 					m := st.StageTheme.Controls.Get()
