@@ -307,7 +307,7 @@ input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; bo
 /* ---------- download ---------- */
 .download .section-head { margin-inline: auto; text-align: center; }
 .download .section-head .lede { margin-inline: auto; }
-.dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; }
+.dl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 840px; margin-inline: auto; }
 .dl-card { display: flex; flex-direction: column; min-height: 300px; }
 .dl-card > p { margin-bottom: 26px; }
 .dl-head { display: flex; align-items: center; justify-content: space-between; }
@@ -370,7 +370,7 @@ kbd { display: inline-grid; place-items: center; min-width: 30px; height: 28px; 
 @media (max-width: 720px) {
   .section { padding: 92px 18px; }
   .section-head { margin-bottom: 42px; }
-  .bento, .scenes, .local-grid, .docs, .files, .facts { grid-template-columns: 1fr; }
+  .bento, .scenes, .local-grid, .dl-grid, .docs, .files, .facts { grid-template-columns: 1fr; }
   .card.wide, .export-card.wide { grid-column: auto; grid-template-columns: 1fr; gap: 24px; }
   .lane-row { grid-template-columns: 70px minmax(0, 1fr) 54px; gap: 10px; }
   .lanes-axis { padding: 8px 64px 0 80px; }
