@@ -259,8 +259,14 @@ func directorDock(ctx context.Context, st *State) {
 									components.EmptyState(st.StageTheme, components.EmptyStateOptions{
 										Icon:        icons.Folder,
 										Title:       func() string { return "暂无主播组" },
-										ActionLabel: func() string { return "前往偏好建组" },
-										OnAction:    func() { st.setPage(Preferences) },
+										ActionLabel: func() string { return "去选主播建组" },
+										OnAction: func() {
+											target := 0
+											if len(st.systemRooms()) > 0 && len(favorites(st.Workspace.Peek())) == 0 {
+												target = 1
+											}
+											st.openPreferences(target)
+										},
 									})
 								})
 							})
@@ -293,7 +299,7 @@ func refreshPresence(st *State, presence *roomPresence) {
 		Size:    components.CompactButton,
 		Round:   true,
 		OnClick: func() { presence.refresh.Update(func(n int) int { return n + 1 }) },
-	}).Style(s.Opacity(0.70))
+	})
 }
 
 type roomPage struct {
@@ -620,7 +626,7 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 									})
 									components.Label(st.StageTheme, func() string {
 										return [...]string{"状态未知", "检测中", "", "未开播"}[presence.status(room)]
-									}, theme.TextCaption, true).Style(s.Opacity(0.75))
+									}, theme.TextCaption, true)
 								})
 							})
 						})
@@ -728,7 +734,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 		if sticky || hovered.Get() {
 			return 1
 		}
-		return 0.24
+		return 0.58
 	}
 
 	components.StudioCard(st.StageTheme, isPlaying, ink, func() {
@@ -764,7 +770,19 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 					ui.Show(func() bool {
 						return casterStatusNotice(st, caster()) != ""
 					}, func() {
-						ui.Text(func() string { return casterStatusNotice(st, caster()) }).Style(
+						statusHint := func() string {
+							switch casterStatus(st, caster()) {
+							case "待机中":
+								return "当前在播源为非比赛画面，待机成员暂缓核验"
+							case "同步降级":
+								return "直播流正常，但时间轴对齐暂时不稳定"
+							case "已断开":
+								return "直播流连接已中断，等待自动重连"
+							default:
+								return ""
+							}
+						}
+						ui.Text(func() string { return casterStatusNotice(st, caster()) }).Tooltip(statusHint).Style(
 							s.SingleLine(true),
 							s.Dynamic(func() s.Attr {
 								p := st.StageTheme.Palette.Get()
@@ -773,7 +791,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 								switch casterStatus(st, caster()) {
 								case "已断开":
 									col = p.Status.Danger.Foreground
-								case "同步中":
+								case "同步降级", "同步中":
 									col = p.Status.Warning.Foreground
 								}
 								return s.Of(
@@ -800,7 +818,6 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 				components.IconButton(st.StageTheme, components.IconButtonOptions{
 					Label:    "静音 " + initial.Name,
 					Disabled: func() bool { return st.nonMatchOnly() && (caster().Muted || !caster().Enabled) },
-					Tooltip:  "静音",
 					Size:     components.CompactButton,
 					Round:    true,
 					Selected: func() bool {
@@ -814,6 +831,18 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 						return icons.Volume2.SVG()
 					},
 					OnClick: func() { update(func(c *config.Caster) { c.Muted = c.Enabled && !c.Muted; c.Enabled = true }) },
+				}).Tooltip(func() string {
+					cur := caster()
+					if cur.Muted || !cur.Enabled {
+						if st.nonMatchOnly() {
+							return "当前单源已静音，正在停止该房间"
+						}
+						return "取消此主播静音（当前单源已静音）"
+					}
+					if st.nonMatchOnly() {
+						return "静音此主播（单路非比赛直看中，静音后将停止当前房间）"
+					}
+					return "静音此主播（仅关闭该主播声音）"
 				}).Style(s.Opacity(func() float32 {
 					cur := caster()
 					return actionOpacity(cur.Muted || !cur.Enabled)
@@ -886,8 +915,10 @@ func casterStatus(st *State, caster config.Caster) string {
 			continue
 		}
 		switch {
-		case status.Lost || status.Tracking == align.StateDegraded:
+		case status.Lost:
 			return "已断开"
+		case status.Tracking == align.StateDegraded:
+			return "同步降级"
 		case status.Tracking == align.StateLocked:
 			return "已同步"
 		default:
@@ -966,7 +997,16 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 							return strconv.Itoa(len(online)) + "/" + strconv.Itoa(knownMembers(st.Workspace.Get(), group())) + " 在线"
 						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 					})
-				}).Label(func() string { return group().Name }).Style(s.Padding(theme.Space08, theme.Space10))
+				}).Label(func() string { return group().Name }).Tooltip(func() string {
+					online, checking := presence.groupMembers(st.Workspace.Get(), id)
+					if checking {
+						return "正在检测成员开播状态"
+					}
+					if len(online) == 0 {
+						return "当前无成员开播，暂不可加载"
+					}
+					return "公开开播状态（点击仅加载在线成员进入本场）"
+				}).Style(s.Padding(theme.Space08, theme.Space10))
 			})
 		})
 	})

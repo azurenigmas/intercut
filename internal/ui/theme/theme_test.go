@@ -43,15 +43,19 @@ func TestStageTextOverVideo(t *testing.T) {
 		p := Resolve(Starfield, acc)
 		v := p.Stage
 		for _, video := range []s.Color{s.Hex("#000000"), s.Hex("#ffffff")} {
-			panel := v.Panel.Alpha(StageFrostOpacity).Over(video)
-			for _, field := range []s.Color{panel, v.Track.Over(panel), v.Selected.Over(panel)} {
-				if c := contrastRatio(v.Text.Over(field), field); c < 4.5 {
-					t.Errorf("%s primary text contrast %.2f over %v", acc.Label(), c, video)
+			for _, tint := range []float32{StageGlassTint, StageControlTint} {
+				panel := v.Panel.Alpha(tint).Over(video)
+				for _, field := range []s.Color{panel, v.Track.Over(panel), v.Selected.Over(panel)} {
+					if c := contrastRatio(v.Text.Over(field), field); c < 4.5 {
+						t.Errorf("%s primary text contrast %.2f at tint %.2f over %v", acc.Label(), c, tint, video)
+					}
 				}
-			}
-			field := v.Track.Over(panel)
-			if c := contrastRatio(v.Muted, field); c < 4.5 {
-				t.Errorf("%s input placeholder contrast %.2f over %v", acc.Label(), c, video)
+				if tint == StageGlassTint {
+					field := v.Track.Over(panel)
+					if c := contrastRatio(v.Muted, field); c < 4.5 {
+						t.Errorf("%s input placeholder contrast %.2f at tint %.2f over %v", acc.Label(), c, tint, video)
+					}
+				}
 			}
 		}
 		if v.Canvas != p.Surface.VideoWell || relLuminance(v.Canvas) > .03 {

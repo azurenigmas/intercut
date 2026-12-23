@@ -138,7 +138,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 	hover, focus := ui.NewSignal(false), ui.NewSignal(false)
 	intensity := motion.Highlight(func() bool { return scene.Home() && (hover.Get() || focus.Get()) })
 	accent := scene.accent
-	button := ui.ButtonBase().Label(label).Disabled(func() bool { return !scene.Home() || scene.Reveal() <= 0 }).DimDisabled(false).
+	button := ui.ButtonBase().Label(label).Tooltip(label).Disabled(func() bool { return !scene.Home() || scene.Reveal() <= 0 }).DimDisabled(false).
 		OnHover(hover.Set).OnFocus(focus.Set).OnClick(open).
 		HitTest(func(x, y float32, r ui.Rect) bool {
 			return ui.Untrack(scene.Home) && sectorAt(x-r.X-r.W/2, y-r.Y-r.H/2) == side
@@ -192,7 +192,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 				}
 			})).Draw(func(p *ui.Painter, r ui.Rect) {
 			h := intensity.Peek()
-			alpha := float32(.21) + .29*h
+			alpha := float32(.34) + .34*h
 			if p.Preferences().HighContrast || focus.Peek() {
 				alpha += .32
 			}

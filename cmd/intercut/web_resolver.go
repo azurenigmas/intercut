@@ -126,7 +126,7 @@ func guestResolver(ffprobe string) platform.Chain {
 				return platform.BilibiliPlayInfo(ctx, in, nil)
 			}
 			return platform.CLI(streamlinkPath(), "streamlink").Resolve(ctx, in)
-		}), platform.ResolverFunc(platform.PublicPage),
+		}), platform.ResolverFunc(platform.PublicHTML),
 			platform.CLI(os.Getenv("INTERCUT_YTDLP"), "yt-dlp")},
 		Probe: platform.Probe(ffprobe),
 	}

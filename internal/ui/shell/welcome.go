@@ -39,7 +39,7 @@ func welcomeView(st *State, viewport func() ui.Size, nav navigation) {
 			func() { st.setPage(entry.page) })
 	}
 	ui.Row().PassThrough(true).Style(fullArea, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		components.Signature(st.Theme, ink, welcomeAction, home, func() { st.setPage(Stage) }).Style(
+		components.Signature(st.Theme, ink, welcomeAction, home, func() { st.setPage(Stage) }).Tooltip(welcomeAction).Style(
 			s.Width(func() s.Length { return s.Px(wordWidth(viewport().Width)) }), s.AspectRatio(signatureAspect),
 			ui.LiveOpacity(nav.homeOpacity), ui.LivePose(func() s.Transform {
 				if c.Preferences().ReduceMotion {

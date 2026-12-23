@@ -178,18 +178,45 @@ func stageView(st *State, ready func() bool) {
 				Glass:   false,
 				OnClick: func() { st.setPage(Home) },
 			}))
-			ui.Show(func() bool { return st.phase() == phaseLive && !(st.InspectorOpen.Get() && compactStage(st)) }, func() {
+			ui.Show(func() bool { return st.sourceCount() > 0 && !(st.InspectorOpen.Get() && compactStage(st)) }, func() {
+				pillLabel := func() string {
+					if id := st.PlayingSource.Get(); id != "" {
+						return sourceName(st, id)
+					}
+					for _, c := range st.Workspace.Get().Casters {
+						if c.Enabled && !c.Muted {
+							return c.Name
+						}
+					}
+					return ""
+				}
 				pill := components.StagePill(st.StageTheme, "当前在播", "", nil, func() {
-					components.LiveDot(st.StageTheme, func() bool { return st.PreviewLive.Get() }, func() s.Color {
-						return sourceInk(st, st.PlayingSource.Get())
+					components.LiveDot(st.StageTheme, func() bool { return st.phase() == phaseLive && st.PreviewLive.Get() }, func() s.Color {
+						if id := st.PlayingSource.Get(); id != "" {
+							return sourceInk(st, id)
+						}
+						return st.StageTheme.Palette.Get().Accent.Foreground
 					})
-					ui.Text(func() string { return sourceName(st, st.PlayingSource.Get()) }).
+					ui.Text(pillLabel).
 						Style(s.SingleLine(true), s.FontWeight(s.Medium)).
 						ContentTransition(motion.TextMorph)
-					ui.Show(func() bool { return st.sourceCount() > 1 }, func() {
+					ui.Show(func() bool { return st.phase() != phaseLive }, func() {
 						components.Label(st.StageTheme, func() string {
-							return fmt.Sprintf("· %d 路", st.sourceCount())
-						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
+							switch st.phase() {
+							case phaseResolving:
+								return "· 连接中"
+							case phaseAligning:
+								return "· 同步中"
+							default:
+								return "· 中断"
+							}
+						}, theme.TextCaption, true)
+					}, func() {
+						ui.Show(func() bool { return st.sourceCount() > 1 }, func() {
+							components.Label(st.StageTheme, func() string {
+								return fmt.Sprintf("· %d 路", st.sourceCount())
+							}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
+						})
 					})
 				})
 				topBar.Pane(pill)
@@ -359,9 +386,12 @@ func stageDelaySelector(st *State, store *theme.Store) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 		components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
 		ui.Show(func() bool {
-			return st.sourceCount() != 1 && !st.Monitor.Get().Direct && appliedSeconds(st) != st.DelaySeconds()
+			return appliedSeconds(st) != st.DelaySeconds()
 		}, func() {
 			components.Label(store, func() string {
+				if appliedSeconds(st) == 0 {
+					return fmt.Sprintf("当前实时 · 目标 %d 秒", st.DelaySeconds())
+				}
 				return fmt.Sprintf("%d → %d 秒", appliedSeconds(st), st.DelaySeconds())
 			}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 		})
@@ -486,12 +516,32 @@ func playbackDock(st *State) {
 					st.Refresh()
 				}
 			}})
-			button(components.IconButtonOptions{Label: "静音切换", Tooltip: "静音切换", Disabled: disabled, Selected: func() bool { return !disabled() && st.Muted.Get() }, IconFunc: func() *ui.SVG {
-				if !disabled() && st.Muted.Get() {
-					return icons.VolumeX.SVG()
+			button(components.IconButtonOptions{
+				Label:    "静音切换",
+				Disabled: func() bool { return disabled() || st.SilentMode },
+				Selected: func() bool { return !disabled() && (st.SilentMode || st.Muted.Get()) },
+				IconFunc: func() *ui.SVG {
+					if st.SilentMode || st.Muted.Get() {
+						return icons.VolumeX.SVG()
+					}
+					return icons.Volume2.SVG()
+				},
+				OnClick: func() { st.Muted.Set(!st.Muted.Peek()) },
+			}).Tooltip(func() string {
+				if st.SilentMode {
+					return "静音预览已由启动参数强制开启"
 				}
-				return icons.Volume2.SVG()
-			}, OnClick: func() { st.Muted.Set(!st.Muted.Peek()) }})
+				if disabled() {
+					if st.Muted.Get() {
+						return "未就绪（当前全局静音，出画后生效）"
+					}
+					return "未就绪（当前未静音，出画后生效）"
+				}
+				if st.Muted.Get() {
+					return "取消全局静音（当前已静音）"
+				}
+				return "全局静音（当前已开启声音）"
+			})
 		}, func() {
 			toggleDelay := func() {
 				if ui.Untrack(locked) {
@@ -503,7 +553,24 @@ func playbackDock(st *State) {
 				}
 				st.DelayOpen.Set(next)
 			}
-			delayBtn = components.Button(store, components.ButtonOptions{Label: "播放延迟", Tooltip: "播放延迟", Disabled: locked, Icon: icons.Clock, Kind: components.SubtleButton, Selected: st.DelayOpen.Get, Text: seconds, OnClick: toggleDelay}).Style(
+			delayBtn = components.Button(store, components.ButtonOptions{Label: "播放延迟", Disabled: locked, Icon: icons.Clock, Kind: components.SubtleButton, Selected: st.DelayOpen.Get, Text: seconds, OnClick: toggleDelay}).Tooltip(func() string {
+				if st.nonMatchOnly() {
+					return fmt.Sprintf("当前为非比赛单路实时直看，暂未启用 %d 秒导播延迟", st.DelaySeconds())
+				}
+				if st.sourceCount() == 1 {
+					return fmt.Sprintf("单路实时直看（加入两路以上比赛源后启用 %d 秒延迟）", st.DelaySeconds())
+				}
+				if locked() {
+					return "加入两路以上直播间后可调整导播延迟"
+				}
+				if st.Monitor.Get().Direct {
+					return fmt.Sprintf("正在从实时切入目标 %d 秒延迟", st.DelaySeconds())
+				}
+				if app := appliedSeconds(st); app != st.DelaySeconds() {
+					return fmt.Sprintf("实际延迟 %d 秒 · 目标 %d 秒", app, st.DelaySeconds())
+				}
+				return fmt.Sprintf("播放延迟 · 当前 %d 秒", st.DelaySeconds())
+			}).Style(
 				s.FontFeatures("tnum"),
 				s.Dynamic(func() s.Attr {
 					if compact() {

@@ -456,11 +456,11 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 					Children(func() {
 						ui.Box().Style(s.Width(s.Fill), s.Direction(s.Stacked), s.Align(s.Center), s.Justify(s.Center), ui.Animate(motion.DeckHeight)).Children(func() {
 							ui.DynamicOn(slide.Get, func(idx int) {
-								reduce := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
 								dir := float32(travelDir)
+								reduceNow := func() bool { return c.Preferences().ReduceMotion }
 								enterAttr := s.Of(s.Opacity(0), s.X(dir*118), s.Y(16), s.Rotate(dir*3.6), s.Scale(0.94))
 								exitAttr := s.Of(s.Opacity(0), s.X(-dir*108), s.Y(14), s.Rotate(-dir*3.4), s.Scale(0.94))
-								if reduce {
+								if ui.Untrack(reduceNow) {
 									enterAttr = s.Opacity(0)
 									exitAttr = s.Opacity(0)
 								}
@@ -504,7 +504,7 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 										Style(
 											s.Width(s.Fill),
 											ui.LivePose(func() s.Transform {
-												if reduce {
+												if reduceNow() {
 													return s.Transform{}
 												}
 												dx := dragShown.Get().X
@@ -638,7 +638,7 @@ func deckCardHeader(
 			}
 			if sub != nil {
 				ui.Show(func() bool { return sub() != "" }, func() {
-					slateText(store, sub, theme.TextCaption, inkQuiet).Style(s.Opacity(0.72))
+					slateText(store, sub, theme.TextCaption, inkQuiet)
 				})
 			}
 		})
@@ -767,7 +767,17 @@ func standbyHubCard(
 						}
 						return 0.44
 					})).Children(func() {
-						components.StandbyChip(store, "加载主播组 "+grp.Name, fmt.Sprintf("加载 %s（%d 位主播）", grp.Name, len(grp.Members)), nil, func() {
+						tip := func() string {
+							keys, checking := presence.groupMembers(st.Workspace.Get(), grp.ID)
+							if checking {
+								return fmt.Sprintf("%s · 正在检测成员开播状态", grp.Name)
+							}
+							if len(keys) == 0 {
+								return fmt.Sprintf("%s · 当前无成员开播，暂不可加载", grp.Name)
+							}
+							return fmt.Sprintf("加载 %s（%d/%d 位开播）", grp.Name, len(keys), len(grp.Members))
+						}
+						components.StandbyChip(store, "加载主播组 "+grp.Name, "", nil, func() {
 							// Like the dock, only members confirmed live join. A group with
 							// nobody available keeps the current roster.
 							ws := st.Workspace.Peek()
@@ -781,7 +791,7 @@ func standbyHubCard(
 							}))
 							slateText(store, grp.Name, theme.TextCaption, inkStage).Style(s.FontWeight(s.Medium))
 							slateFigure(store, strconv.Itoa(len(grp.Members)), theme.TextCaption, inkQuiet)
-						})
+						}).Tooltip(tip)
 					})
 				})
 			})
@@ -803,7 +813,7 @@ func standbyTodayCard(st *State, narrow func() bool, now func() time.Time) {
 			"今日赛程",
 			func() string {
 				d := standbyBoardDate(snap.Get())
-				return fmt.Sprintf("%02d.%02d %s", d.Month(), d.Day(), weekdayZH(d))
+				return fmt.Sprintf("%02d.%02d %s · UTC+8", d.Month(), d.Day(), weekdayZH(d))
 			},
 			func() string {
 				if narrow() {
@@ -865,6 +875,10 @@ func standbyTodayCard(st *State, narrow func() bool, now func() time.Time) {
 }
 
 func todayBroadcastRow(store *theme.Store, m kpl.Match, narrow, dense func() bool, now func() time.Time) {
+	todayBroadcastRowWithDate(store, m, narrow, dense, now, false)
+}
+
+func todayBroadcastRowWithDate(store *theme.Store, m kpl.Match, narrow, dense func() bool, now func() time.Time, showDate bool) {
 	isLive := m.Status == kpl.MatchLive
 	decided := fixtureDecided(m)
 	lostA, lostB := decided && !m.TeamA.Win, decided && !m.TeamB.Win
@@ -885,7 +899,13 @@ func todayBroadcastRow(store *theme.Store, m kpl.Match, narrow, dense func() boo
 				s.Gap(theme.Space02),
 				s.Dynamic(func() s.Attr {
 					if narrow() {
+						if showDate {
+							return s.Width(68)
+						}
 						return s.Width(54)
+					}
+					if showDate {
+						return s.Width(104)
 					}
 					return s.Width(76)
 				}),
@@ -896,7 +916,16 @@ func todayBroadcastRow(store *theme.Store, m kpl.Match, narrow, dense func() boo
 				} else if m.Status == kpl.MatchFinished {
 					timeInk = inkQuiet
 				}
-				slateFigure(store, m.Start.Format("15:04"), theme.TextLabel, timeInk)
+				if showDate {
+					ui.Show(narrow, func() {
+						slateFigure(store, m.Start.Format("01.02"), theme.TextCaption, timeInk)
+						slateFigure(store, m.Start.Format("15:04"), theme.TextLabel, timeInk)
+					}, func() {
+						slateFigure(store, m.Start.Format("01.02 15:04"), theme.TextLabel, timeInk)
+					})
+				} else {
+					slateFigure(store, m.Start.Format("15:04"), theme.TextLabel, timeInk)
+				}
 				slateText(store, dotJoin(fixtureBO(m), compactStageTag(m.Stage)), theme.TextCaption, inkQuiet)
 			})
 
@@ -1132,14 +1161,17 @@ func standbyUpcomingCard(st *State, narrow func() bool, now func() time.Time) {
 			func() string {
 				ds := upcomingDays()
 				if len(ds) == 0 {
+					if len(snap.Get().Board.RecentMatches) > 0 {
+						return "北京时间 (UTC+8)"
+					}
 					return ""
 				}
 				first := ds[0].Date
 				last := ds[len(ds)-1].Date
 				if len(ds) == 1 {
-					return fmt.Sprintf("%02d.%02d %s", first.Month(), first.Day(), weekdayZH(first))
+					return fmt.Sprintf("%02d.%02d %s · UTC+8", first.Month(), first.Day(), weekdayZH(first))
 				}
-				return fmt.Sprintf("%02d.%02d — %02d.%02d", first.Month(), first.Day(), last.Month(), last.Day())
+				return fmt.Sprintf("%02d.%02d — %02d.%02d · UTC+8", first.Month(), first.Day(), last.Month(), last.Day())
 			},
 			func() string {
 				if narrow() {
@@ -1229,7 +1261,7 @@ func upcomingFixtureSlot(store *theme.Store, m kpl.Match) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space04)).Children(func() {
 			slateFigure(store, m.Start.Format("15:04"), theme.TextCaption, inkQuiet)
 			if tag := dotJoin(fixtureBO(m), compactStageTag(m.Stage)); tag != "" {
-				slateText(store, tag, theme.TextCaption, inkQuiet).Style(s.Opacity(0.80))
+				slateText(store, tag, theme.TextCaption, inkQuiet)
 			}
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space04)).Children(func() {
@@ -1237,7 +1269,7 @@ func upcomingFixtureSlot(store *theme.Store, m kpl.Match) {
 				components.TeamCrestBadge(store, m.TeamA.ShortName(), m.TeamA.DisplayName(), m.TeamA.Icon, teamHueIndex(m.TeamA), 20)
 				slateText(store, m.TeamA.ShortName(), theme.TextSmall, inkStage).Style(s.Grow(1), s.MinWidth(0), s.FontWeight(s.Medium))
 			})
-			slateText(store, "vs", theme.TextCaption, inkQuiet).Style(s.NoShrink(true), s.Opacity(0.65))
+			slateText(store, "vs", theme.TextCaption, inkQuiet).Style(s.NoShrink(true))
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
 				slateText(store, m.TeamB.ShortName(), theme.TextSmall, inkStage).Style(s.Grow(1), s.MinWidth(0), s.TextAlign(s.End), s.FontWeight(s.Medium))
 				components.TeamCrestBadge(store, m.TeamB.ShortName(), m.TeamB.DisplayName(), m.TeamB.Icon, teamHueIndex(m.TeamB), 20)
@@ -1284,7 +1316,7 @@ func upcomingOffSeasonArchive(st *State, narrow func() bool, now func() time.Tim
 		ui.Show(func() bool { return len(snap.Get().Board.RecentMatches) > 0 }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06)).Children(func() {
 				ui.For(func() []kpl.Match { return snap.Get().Board.RecentMatches }, fixtureKey, func(m kpl.Match) {
-					todayBroadcastRow(store, m, narrow, func() bool { return true }, now)
+					todayBroadcastRowWithDate(store, m, narrow, func() bool { return true }, now, true)
 				})
 			})
 		}, func() {

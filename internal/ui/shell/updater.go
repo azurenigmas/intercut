@@ -190,6 +190,24 @@ func versionDialog(ctx context.Context, st *State) {
 	})
 }
 
+func classifyUpdateError(detail string) (summary, hint string) {
+	lower := strings.ToLower(detail)
+	switch {
+	case strings.Contains(lower, "404") || strings.Contains(lower, "not found"):
+		return "暂未找到已发布的更新", "当前仓库可能尚未发布正式版本，或更新源暂不可用。"
+	case strings.Contains(lower, "no response") || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+		return "连接更新服务器超时", "请检查网络连接或代理设置后重试。"
+	case strings.Contains(lower, "tls") || strings.Contains(lower, "certificate") || strings.Contains(lower, "x509"):
+		return "安全连接验证失败", "请检查系统时间或网络代理证书设置。"
+	case strings.Contains(lower, "403") || strings.Contains(lower, "429") || strings.Contains(lower, "rate limit"):
+		return "请求被限制或拒绝", "请稍后再试。"
+	case strings.Contains(lower, "no such host") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "network") || strings.Contains(lower, "eof"):
+		return "无法连接更新服务器", "请确认网络连接正常后重试。"
+	default:
+		return "检查更新失败", "请稍后重试，或展开详情查看完整信息。"
+	}
+}
+
 func updateSection(ctx context.Context, st *State) {
 	if st.Updater == nil {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)).Children(func() {
@@ -202,6 +220,12 @@ func updateSection(ctx context.Context, st *State) {
 	}
 
 	snap := st.updateState
+	errorOpen := ui.NewSignal(false)
+	ui.Watch(func() UpdateStatus { return snap.Get().Status }, func(next, _ UpdateStatus) {
+		if next != UpdateError {
+			errorOpen.Set(false)
+		}
+	})
 
 	// Initialize disabled status once if self-update is unavailable in this build.
 	if snap.Peek().Status == UpdateIdle && !st.Updater.Enabled() {
@@ -248,7 +272,8 @@ func updateSection(ctx context.Context, st *State) {
 			return "当前版本未启用自动更新"
 		case UpdateError:
 			if v.Detail != "" {
-				return "检查失败：" + v.Detail
+				summary, hint := classifyUpdateError(v.Detail)
+				return summary + "。" + hint
 			}
 			return "检查更新失败，请稍后重试"
 		default:
@@ -294,9 +319,22 @@ func updateSection(ctx context.Context, st *State) {
 					components.DynamicBadge(st.Theme, badgeText, badgeTone)
 				})
 			})
-			components.Label(st.Theme, statusLine, theme.TextSmall, true).
-				Style(s.FontFeatures("tnum")).
-				ContentTransition(motion.TextMorph)
+			ui.Text(statusLine).Style(
+				s.Width(s.Fill),
+				s.FontFeatures("tnum"),
+				s.Dynamic(func() s.Attr {
+					sz := st.Theme.Settings.Get().UIFontSize
+					col := st.Theme.Palette.Get().Text.Muted
+					if snap.Get().Status == UpdateError {
+						col = st.Theme.Palette.Get().Status.Danger.Foreground
+					}
+					return s.Of(
+						s.FontSize(theme.TextSmall.Size(sz)),
+						s.FixedLineHeight(theme.TextSmall.LineHeight(sz)+2),
+						s.TextColor(col),
+					)
+				}),
+			).ContentTransition(motion.TextMorph)
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Gap(theme.Space08)).Children(func() {
@@ -340,6 +378,12 @@ func updateSection(ctx context.Context, st *State) {
 							Kind:    components.PrimaryButton,
 							OnClick: st.Updater.Relaunch,
 						})
+					case UpdateError:
+						components.Button(st.Theme, components.ButtonOptions{
+							Label:   "重试",
+							Tooltip: "重新检查更新",
+							OnClick: func() { st.Updater.Check(ctx, snap.Set) },
+						})
 					default:
 						components.Button(st.Theme, components.ButtonOptions{
 							Label:    "检查更新",
@@ -378,6 +422,74 @@ func updateSection(ctx context.Context, st *State) {
 				}
 			})
 			ui.Effect(func() { progress.Get(); st.Theme.Palette.Get(); bar.Repaint() })
+		})
+	})
+
+	// Expandable raw error details for troubleshooting without single-line truncation.
+	ui.Show(func() bool {
+		v := snap.Get()
+		return v.Status == UpdateError && strings.TrimSpace(v.Detail) != ""
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				components.Button(st.Theme, components.ButtonOptions{
+					Label: "错误详情",
+					Text: func() string {
+						if errorOpen.Get() {
+							return "收起详情"
+						}
+						return "查看详情"
+					},
+					TrailingIcon: icons.ChevronDown,
+					Kind:         components.SubtleButton,
+					Size:         components.CompactButton,
+					OnClick:      func() { errorOpen.Set(!errorOpen.Peek()) },
+				})
+				ui.Show(errorOpen.Get, func() {
+					components.Button(st.Theme, components.ButtonOptions{
+						Label:   "复制详情",
+						Kind:    components.SubtleButton,
+						Size:    components.CompactButton,
+						Tooltip: "复制完整错误信息",
+						OnClick: func() {
+							c := ui.Current()
+							c.Clipboard().SetText(snap.Peek().Detail)
+							c.Toast("已复制错误详情")
+						},
+					})
+				})
+			})
+			ui.Show(errorOpen.Get, func() {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Padding(theme.Space08, theme.Space10),
+					s.BorderWidth(theme.Rim),
+					ui.Animate(motion.Fade),
+					s.Enter(s.Opacity(0)),
+					s.Exit(s.Opacity(0)),
+					s.Dynamic(func() s.Attr {
+						p := st.Theme.Palette.Get()
+						return s.Of(
+							s.Radius(st.Theme.Controls.Get().InnerRadius),
+							s.Background(p.Surface.Background),
+							s.BorderColor(p.Border.Subtle),
+						)
+					}),
+				).Children(func() {
+					ui.Text(func() string { return strings.TrimSpace(snap.Get().Detail) }).Style(
+						s.Width(s.Fill),
+						s.Font(theme.MonoFontFamily),
+						s.Dynamic(func() s.Attr {
+							sz := st.Theme.Settings.Get().UIFontSize
+							return s.Of(
+								s.FontSize(theme.TextCaption.Size(sz)),
+								s.FixedLineHeight(theme.TextCaption.LineHeight(sz)+2),
+								s.TextColor(st.Theme.Palette.Get().Text.Muted),
+							)
+						}),
+					)
+				})
+			})
 		})
 	})
 

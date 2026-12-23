@@ -61,7 +61,10 @@ func preferences(ctx context.Context, st *State) {
 	v.personal = ui.NewMemoFunc(func() []config.Caster { return favorites(st.Workspace.Get()) }, slices.Equal[[]config.Caster])
 	v.starred = ui.NewMemoFunc(func() map[string]config.Caster { return roomIndex(v.personal.Get()) }, nil)
 	initial := 0
-	if len(v.system) > 0 && len(favorites(st.Workspace.Peek())) == 0 {
+	if st.prefsTab > 0 && st.prefsTab <= 3 {
+		initial = st.prefsTab
+		st.prefsTab = 0
+	} else if len(v.system) > 0 && len(favorites(st.Workspace.Peek())) == 0 {
 		initial = 1
 	}
 	v.tab = ui.NewSignal(initial)
@@ -161,6 +164,11 @@ func (v *libraryView) library(ctx context.Context) {
 		components.SearchField(st.Theme, query, "搜索主播或房间号")
 		components.CompactSegmented(st.Theme, filter, "平台", items).Style(s.Width(s.Percent(58)))
 	})
+	ui.Show(func() bool {
+		return len(v.selected.Get()) == 0 && len(st.Workspace.Get().Groups) == 0 && len(v.rooms()) > 0
+	}, func() {
+		components.Label(st.Theme, "勾选左侧方框选择主播，即可新建主播组", theme.TextCaption, true)
+	})
 	keys := ui.NewMemoFunc(func() []string {
 		var keys []string
 		q := strings.ToLower(strings.TrimSpace(query.Get()))
@@ -227,7 +235,12 @@ func (v *libraryView) room(key string) {
 					keys = append(keys, key)
 				}
 				v.selected.Set(keys)
-			}})
+			}}).Tooltip(func() string {
+				if selected() {
+					return "取消勾选"
+				}
+				return "勾选以新建主播组"
+			})
 			ui.Box().PassThrough(true).Style(s.Dynamic(func() s.Attr {
 				m := st.Theme.Controls.Get()
 				return s.Of(s.Width(m.AvatarSize), s.Height(m.AvatarSize))
@@ -477,7 +490,7 @@ func (v *libraryView) group(id string) {
 					ui.Show(func() bool { return multiple.Get() && !room().IsOfficial }, func() {
 						preferenceSelector(st.Theme, ui.Untrack(room).Name, func() config.Preference { return group().Preferences[key] }, func(p config.Preference) error { return st.setGroupPreference(id, key, p) }).Style(s.Dynamic(func() s.Attr { return s.Of(s.Width(12 * st.Theme.Settings.Get().UIFontSize)) }))
 					})
-					components.IconButton(st.Theme, components.IconButtonOptions{Label: "移出组 " + key, Icon: icons.X, OnClick: func() {
+					components.IconButton(st.Theme, components.IconButtonOptions{Label: "移出组 " + key, Tooltip: "移出该组", Icon: icons.X, OnClick: func() {
 						g := ui.Untrack(group)
 						g.Members = slices.DeleteFunc(slices.Clone(g.Members), func(v string) bool { return v == key })
 						action(st.putGroup(g))

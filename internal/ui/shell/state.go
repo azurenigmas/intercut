@@ -45,6 +45,7 @@ type State struct {
 	diagnostics     *ui.Signal[bool]
 	cancelPasteHint func()
 	pasteHint       *ui.Signal[string]
+	prefsTab        int
 
 	FullScreen     *ui.Signal[bool]
 	fullExitShown  *ui.Signal[bool]
@@ -66,6 +67,7 @@ type State struct {
 	DelayIndex     *ui.Signal[int]
 	PreviewLive    *ui.Signal[bool]
 	Muted          *ui.Signal[bool]
+	SilentMode     bool
 	ClipboardWatch *ui.Signal[bool]
 	AutoDock       *ui.Signal[bool]
 	CutFlash       *ui.Signal[bool]
@@ -272,6 +274,11 @@ func (st *State) countSources() int {
 		}
 	}
 	return count
+}
+
+func (st *State) openPreferences(tab int) {
+	st.prefsTab = tab
+	st.setPage(Preferences)
 }
 
 func (st *State) setPage(page Page) {

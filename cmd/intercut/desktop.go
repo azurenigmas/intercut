@@ -43,6 +43,7 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 		win, _ = window.Open(window.Options{
 			Theme: theme.DefaultSettings(), Workspace: ws, Roster: roster, Clipboard: true,
 			Configure: func(st *shell.State) {
+				st.SilentMode = silent
 				st.Accounts = &desktopAccounts{host: func() *mygo.Window { return win }, update: func(fn func()) { win.Update(fn) }}
 				st.Updater = newDesktopUpdater(func(fn func()) { win.Update(fn) })
 				st.Schedule = newDesktopSchedule(func(fn func()) { win.Update(fn) })

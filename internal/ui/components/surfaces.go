@@ -418,7 +418,7 @@ func EmptyState(st *theme.Store, opts EmptyStateOptions) ui.Element {
 						return s.Of(
 							s.FontSize(theme.TextSmall.Size(sz)),
 							s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
-							s.TextColor(st.Palette.Get().Text.Muted.Alpha(0.82)),
+							s.TextColor(st.Palette.Get().Text.Muted),
 						)
 					}),
 				).ContentTransition(motion.TextMorph)
@@ -563,8 +563,12 @@ func PulseDot(st *theme.Store, active func() bool, color func() s.Color, inactiv
 			col = ui.Untrack(color)
 		}
 		on := active != nil && ui.Untrack(active)
-		if !on {
-			p.Fill(r, col.Alpha(inactiveAlpha), r.W/2)
+		if !on || p.Preferences().ReduceMotion {
+			alpha := inactiveAlpha
+			if on {
+				alpha = 1
+			}
+			p.Fill(r, col.Alpha(alpha), r.W/2)
 			return
 		}
 		const periodMS = 1800

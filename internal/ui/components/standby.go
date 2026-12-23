@@ -336,7 +336,7 @@ func DeckDots(
 		).
 		Children(func() {
 			// Left arrow slot: appears smoothly only when pointer enters the bottom dot zone.
-			ui.Box().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Show(hovered.Get, func() {
 					ui.Box().Style(
 						ui.Animate(motion.DeckArrowReveal),
@@ -367,10 +367,10 @@ func DeckDots(
 						Tooltip(name).
 						OnClick(func() { onSelect(i) }).
 						Style(
-							s.Height(20),
+							s.Height(28),
 							s.Align(s.Center),
 							s.Justify(s.Center),
-							s.Padding(0, theme.Space02),
+							s.Padding(0, theme.Space06),
 							s.Background(s.Transparent),
 							s.BorderWidth(0),
 							s.Cursor(s.CursorPointer),
@@ -384,12 +384,12 @@ func DeckDots(
 								s.Dynamic(func() s.Attr {
 									p := st.Palette.Get()
 									if isAct() {
-										return s.Of(s.Width(22), s.Background(p.Stage.Text.Alpha(0.85)))
+										return s.Of(s.Width(22), s.Background(p.Stage.Text.Alpha(0.90)))
 									}
 									return s.Of(
 										s.Width(6),
-										s.Background(p.Stage.Text.Alpha(0.26)),
-										s.Hover(s.Background(p.Stage.Text.Alpha(0.55))),
+										s.Background(p.Stage.Text.Alpha(0.42)),
+										s.Hover(s.Background(p.Stage.Text.Alpha(0.72))),
 									)
 								}),
 							)
@@ -398,7 +398,7 @@ func DeckDots(
 			})
 
 			// Right arrow slot: appears smoothly only when pointer enters the bottom dot zone.
-			ui.Box().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Show(hovered.Get, func() {
 					ui.Box().Style(
 						ui.Animate(motion.DeckArrowReveal),

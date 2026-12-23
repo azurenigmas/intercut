@@ -9,7 +9,7 @@ import (
 // Retain the last selected sector during the closing half of a navigation.
 type navigation struct {
 	section *ui.Signal[Page]
-	expand  *ui.Memo[float32]
+	expand  *ui.Animated
 	stage   *ui.Animated
 }
 
@@ -23,10 +23,10 @@ func sceneMotion(st *State) navigation {
 	})
 	return navigation{
 		section: section,
-		expand: motion.Reveal(func() bool {
+		expand: motion.DirectionalReveal(func() bool {
 			p := st.Page.Get()
 			return p == Settings || p == Preferences || p == About || p == Specimen
-		}, motion.Scene),
+		}, motion.StageEnter, motion.StageExit),
 		stage: motion.DirectionalReveal(func() bool { return st.Page.Get() == Stage }, motion.StageEnter, motion.StageExit),
 	}
 }

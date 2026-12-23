@@ -203,6 +203,12 @@ func PublicPage(ctx context.Context, input Input) (Stream, error) {
 			return s, nil
 		}
 	}
+	return PublicHTML(ctx, input)
+}
+
+// PublicHTML scrapes playable media URLs directly from the room web page
+// without re-querying platform playinfo APIs that an earlier layer already tried.
+func PublicHTML(ctx context.Context, input Input) (Stream, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, input.Room.CanonicalURL, nil)
 	if err != nil {
 		return Stream{}, err

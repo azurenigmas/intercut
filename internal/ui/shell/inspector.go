@@ -116,8 +116,12 @@ func playbackAndStageSettings(st *State) {
 			components.Switch(st.Theme, st.CutFlash, "切换提示")
 		})
 		components.HairlineH(st.Theme)
-		components.SettingRow(st.Theme, "静音预览模式", "关闭舞台声音", func() {
-			components.Switch(st.Theme, st.Muted, "静音预览模式")
+		muteNote := "关闭舞台声音"
+		if st.SilentMode {
+			muteNote = "当前由启动参数强制静音预览"
+		}
+		components.SettingRow(st.Theme, "静音预览模式", muteNote, func() {
+			components.Switch(st.Theme, st.Muted, "静音预览模式").Disabled(st.SilentMode)
 		})
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "显示底部操作坞", "显示播放、音量和延迟控件", func() {

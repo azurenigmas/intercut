@@ -228,8 +228,109 @@ func standbyActions(st *State, paste func()) {
 	})
 }
 
+func connectingLabel(st *State) string {
+	var stage live.ConnectStage
+	for _, v := range st.Status.Get() {
+		if v.Lost {
+			continue
+		}
+		if v.Stage > stage {
+			stage = v.Stage
+		}
+	}
+	switch stage {
+	case live.StageResolving:
+		return "正在解析直播间地址"
+	case live.StageCapturing:
+		return "正在连接视频流"
+	case live.StageBuffering:
+		return "正在缓冲首帧"
+	case live.StageProbing:
+		return "正在核验画面内容"
+	case live.StageAligning, live.StageReady:
+		return "正在等待画面输出"
+	default:
+		return "正在连接直播间"
+	}
+}
+
 func monitorStatus(st *State) {
+	c := ui.Current()
 	phase := st.currentPhase
+	detailOpen := ui.NewSignal(false)
+	elapsedSec := ui.NewSignal(0)
+	var cancelTick func()
+	var waitStart time.Time
+	stopTick := func() {
+		if cancelTick != nil {
+			cancelTick()
+			cancelTick = nil
+		}
+	}
+	var scheduleTick func()
+	scheduleTick = func() {
+		stopTick()
+		cancelTick = c.After(time.Second, func() {
+			cancelTick = nil
+			p := ui.Untrack(phase.Get)
+			if st.Page.Peek() != Stage || (p != phaseResolving && p != phaseAligning) {
+				return
+			}
+			elapsedSec.Set(max(1, int(time.Since(waitStart).Seconds())))
+			scheduleTick()
+		})
+	}
+	syncWaitTimer := func(p monitorPhase, page Page) {
+		if page == Stage && (p == phaseResolving || p == phaseAligning) {
+			if waitStart.IsZero() {
+				waitStart = time.Now()
+				elapsedSec.Set(0)
+				for _, v := range st.Status.Peek() {
+					if v.StageSinceMS > 0 {
+						t := time.UnixMilli(v.StageSinceMS)
+						if t.Before(waitStart) {
+							waitStart = t
+						}
+					}
+				}
+				if d := int(time.Since(waitStart).Seconds()); d > 0 {
+					elapsedSec.Set(d)
+				}
+			}
+			scheduleTick()
+			return
+		}
+		stopTick()
+		waitStart = time.Time{}
+		elapsedSec.Set(0)
+		if p != phaseStandby {
+			detailOpen.Set(false)
+		}
+	}
+	type waitKey struct {
+		p    monitorPhase
+		page Page
+	}
+	ui.Watch(func() waitKey { return waitKey{phase.Get(), st.Page.Get()} }, func(next, _ waitKey) {
+		syncWaitTimer(next.p, next.page)
+	})
+	syncWaitTimer(ui.Untrack(phase.Get), st.Page.Peek())
+	ui.OnCleanup(stopTick)
+
+	rawError := ui.NewMemo(func() string {
+		if phase.Get() != phaseStandby {
+			return ""
+		}
+		if problem := st.Problem.Get(); problem != "" {
+			return problem
+		}
+		for _, v := range st.Status.Get() {
+			if v.Lost && v.Detail != "" {
+				return v.Detail
+			}
+		}
+		return ""
+	})
 	standbyHint := ui.NewMemo(func() string {
 		if phase.Get() != phaseStandby {
 			return ""
@@ -239,7 +340,7 @@ func monitorStatus(st *State) {
 		}
 		for _, v := range st.Status.Get() {
 			if v.Lost && v.Detail != "" {
-				if !st.diagnostics.Get() {
+				if !st.diagnostics.Get() && !detailOpen.Get() {
 					return "暂时连不上直播间，请确认主播是否开播"
 				}
 				return v.Detail
@@ -257,16 +358,16 @@ func monitorStatus(st *State) {
 			standbyCenterpiece(st)
 		}, func() {
 			// Frosted Liquid Glass status capsule for connecting / aligning / error states.
-			components.GlassPanel(ui.Column(), st.StageTheme, 0.25).PassThrough(true).Style(
+			components.GlassPanel(ui.Column(), st.StageTheme, 0.25).Style(
 				s.Align(s.Center), s.Justify(s.Center),
 				s.Padding(theme.Space12, theme.Space20), s.Gap(theme.Space10),
 				s.Dynamic(func() s.Attr {
-					return s.Radius(st.StageTheme.Controls.Get().PanelRadius)
+					return s.Of(s.Radius(st.StageTheme.Controls.Get().PanelRadius))
 				}),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
 					ui.Show(func() bool { return phase.Get() == phaseResolving }, func() {
-						loading.Ring(loading.Options{Size: 16, Color: st.StageTheme.Palette.Peek().Accent.Foreground}).Label("解析中")
+						loading.Ring(loading.Options{Size: 16, Color: st.StageTheme.Palette.Peek().Accent.Foreground}).Label("连接中")
 					}, func() {
 						components.LiveDot(st.StageTheme, func() bool { return phase.Get() == phaseAligning }, func() s.Color {
 							p := st.StageTheme.Palette.Get()
@@ -279,7 +380,7 @@ func monitorStatus(st *State) {
 					ui.Text(func() string {
 						switch phase.Get() {
 						case phaseResolving:
-							return "正在连接直播间"
+							return connectingLabel(st)
 						case phaseAligning:
 							return "正在同步解说与画面"
 						default:
@@ -296,6 +397,22 @@ func monitorStatus(st *State) {
 							)
 						}),
 					).ContentTransition(motion.TextMorph)
+					ui.Show(func() bool {
+						p := phase.Get()
+						return (p == phaseResolving || p == phaseAligning) && elapsedSec.Get() > 0
+					}, func() {
+						ui.Text(func() string { return fmt.Sprintf("%ds", elapsedSec.Get()) }).Style(
+							s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"),
+							s.Dynamic(func() s.Attr {
+								sz := st.StageTheme.Settings.Get().UIFontSize
+								return s.Of(
+									s.FontSize(theme.TextCaption.Size(sz)),
+									s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
+									s.TextColor(st.StageTheme.Palette.Get().Stage.Muted),
+								)
+							}),
+						).ContentTransition(motion.RollingNumber)
+					})
 				})
 
 				ui.Show(func() bool { return standbyHint.Get() != "" }, func() {
@@ -305,7 +422,7 @@ func monitorStatus(st *State) {
 							sz := st.StageTheme.Settings.Get().UIFontSize
 							return s.Of(
 								s.FontSize(theme.TextSmall.Size(sz)),
-								s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
+								s.FixedLineHeight(theme.TextSmall.LineHeight(sz)+2),
 								s.TextColor(st.StageTheme.Palette.Get().Stage.Muted),
 							)
 						}),
@@ -341,6 +458,66 @@ func monitorStatus(st *State) {
 									}
 									return sourceInk(st, c.ID)
 								})
+							})
+						})
+					})
+				})
+
+				// Inline cancel / retry / details actions inside the status capsule.
+				ui.Show(func() bool {
+					return st.sourceCount() > 0 && !st.stageIdle()
+				}, func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
+						ui.Show(func() bool { return phase.Get() == phaseStandby }, func() {
+							if st.Refresh != nil {
+								components.Button(st.StageTheme, components.ButtonOptions{
+									Label:   "重试",
+									Tooltip: "重新连接当前直播间",
+									Kind:    components.FilledButton,
+									Size:    components.CompactButton,
+									Round:   true,
+									OnClick: func() { st.Refresh() },
+								})
+							}
+							ui.Show(func() bool {
+								return !st.diagnostics.Get() && rawError.Get() != "" && rawError.Get() != st.Problem.Get()
+							}, func() {
+								components.Button(st.StageTheme, components.ButtonOptions{
+									Label: "连接详情",
+									Text: func() string {
+										if detailOpen.Get() {
+											return "收起详情"
+										}
+										return "查看详情"
+									},
+									Kind:    components.SubtleButton,
+									Size:    components.CompactButton,
+									Round:   true,
+									OnClick: func() { detailOpen.Set(!detailOpen.Peek()) },
+								})
+							})
+						}, func() {
+							components.Button(st.StageTheme, components.ButtonOptions{
+								Label: "取消连接",
+								Text: func() string {
+									if len(st.Workspace.Get().Casters) <= 1 {
+										return "取消"
+									}
+									return "管理来源"
+								},
+								Kind:  components.SubtleButton,
+								Size:  components.CompactButton,
+								Round: true,
+								OnClick: func() {
+									ws := st.Workspace.Peek()
+									if len(ws.Casters) == 1 {
+										if err := st.removeCaster(ws.Casters[0].ID); err != nil {
+											saveError(c, err)
+										}
+										return
+									}
+									st.InspectorOpen.Set(true)
+								},
 							})
 						})
 					})
@@ -395,11 +572,15 @@ func standbyCenterpiece(st *State) {
 
 		standbyWave(store, waveW)
 
+		c := ui.Current()
 		ui.Row().PassThrough(true).Style(
 			s.Position(s.Absolute), s.Bottom(theme.Space02),
 			s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space06),
 			ui.LiveOpacity(reveal.Get),
 			ui.LivePose(func() s.Transform {
+				if c.Preferences().ReduceMotion {
+					return s.Transform{}
+				}
 				p := reveal.Get()
 				return s.Transform{
 					Y:     6 * (1 - p),

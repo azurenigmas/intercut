@@ -32,6 +32,58 @@ func (f *fakeUpdater) Install(_ context.Context, onChange func(UpdateSnapshot)) 
 }
 func (f *fakeUpdater) Relaunch() { f.relaunched = true }
 
+func TestUpdaterErrorClassificationAndExpand(t *testing.T) {
+	checks := 0
+	var emit func(UpdateSnapshot)
+	svc := &fakeUpdater{
+		enabled: true,
+		version: "0.1.0",
+		checkFn: func(cb func(UpdateSnapshot)) {
+			checks++
+			emit = cb
+		},
+	}
+	st := NewState(theme.DefaultSettings(), config.Default())
+	st.Updater = svc
+	tt := ui.NewTester(func() { View(st) }, 1280, 800)
+	defer tt.Close()
+
+	openSection(tt, About)
+	click(t, tt, "版本信息")
+	tt.Advance(400 * time.Millisecond)
+	click(t, tt, "检查更新")
+	tt.Advance(100 * time.Millisecond)
+
+	raw := `mygo: checking for updates: GET https://api.github.com/repos/azurenigmas/intercut/releases/latest: 404 Not Found`
+	emit(UpdateSnapshot{Status: UpdateError, Detail: raw})
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("暂未找到已发布的更新") || !tt.HasText("重试") || !tt.HasText("查看详情") {
+		t.Fatalf("error summary/actions missing: %q", tt.Texts())
+	}
+	if tt.HasText(raw) {
+		t.Fatal("raw error should stay collapsed until requested")
+	}
+
+	click(t, tt, "错误详情")
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText(raw) || !tt.HasText("复制详情") || !tt.HasText("收起详情") {
+		t.Fatalf("expanded raw error details missing: %q", tt.Texts())
+	}
+
+	click(t, tt, "重试")
+	tt.Advance(100 * time.Millisecond)
+	if checks != 2 {
+		t.Fatalf("retry did not invoke Check again: checks=%d", checks)
+	}
+
+	if summary, _ := classifyUpdateError("GET https://example.com: no response within 10s"); summary != "连接更新服务器超时" {
+		t.Fatalf("unexpected timeout classification: %q", summary)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+}
+
 func TestAboutVersionCapsuleUpdaterLifecycle(t *testing.T) {
 	var emitCheck, emitInstall func(UpdateSnapshot)
 	svc := &fakeUpdater{

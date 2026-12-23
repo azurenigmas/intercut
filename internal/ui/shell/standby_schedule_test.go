@@ -255,8 +255,8 @@ func TestStandbyScheduleOffSeasonFallback(t *testing.T) {
 	}
 	click(t, tt, "切换至 近期赛程")
 	tt.Advance(500 * time.Millisecond)
-	if !tt.HasText("近期战果") || !tt.HasText("2027年KPL春季赛") {
-		t.Fatalf("off-season archive mismatch: %q", tt.Texts())
+	if !tt.HasText("近期战果") || !tt.HasText("2027年KPL春季赛") || !tt.HasText("11.14 17:30") || !tt.HasText("UTC+8") {
+		t.Fatalf("off-season archive mismatch (expected date and timezone): %q", tt.Texts())
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked reads: %v", u)

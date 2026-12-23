@@ -127,7 +127,50 @@ type source struct {
 	speech          atomic.Pointer[speechView]
 	err             atomic.Pointer[string]
 	transportFailed atomic.Bool
+	stage           atomic.Int32
+	stageAt         atomic.Int64
 	retryAfter      time.Time // programme goroutine only
+}
+
+// ConnectStage describes the current lifecycle step of a source connection.
+type ConnectStage int32
+
+const (
+	StageNone ConnectStage = iota
+	StageResolving
+	StageCapturing
+	StageBuffering
+	StageProbing
+	StageAligning
+	StageReady
+	StageFailed
+)
+
+func (st ConnectStage) String() string {
+	switch st {
+	case StageResolving:
+		return "resolving"
+	case StageCapturing:
+		return "capturing"
+	case StageBuffering:
+		return "buffering"
+	case StageProbing:
+		return "probing"
+	case StageAligning:
+		return "aligning"
+	case StageReady:
+		return "ready"
+	case StageFailed:
+		return "failed"
+	default:
+		return ""
+	}
+}
+
+func (src *source) setStage(st ConnectStage) {
+	if ConnectStage(src.stage.Swap(int32(st))) != st {
+		src.stageAt.Store(time.Now().UnixMilli())
+	}
 }
 
 func (src *source) retire() {
@@ -212,6 +255,8 @@ type Status struct {
 	Lost            bool         `json:"-"`
 	ID              string
 	Tracking        align.TrackState
+	Stage           ConnectStage
+	StageSinceMS    int64
 	Retained        time.Duration
 	Bytes           int
 	Detail          string
@@ -347,6 +392,19 @@ func (s *Session) Status() []Status {
 			status.Detail = *err
 			status.Lost = status.Lost || src.transportFailed.Load()
 		}
+		stage := ConnectStage(src.stage.Load())
+		switch {
+		case status.Lost || src.transportFailed.Load():
+			stage = StageFailed
+		case status.Tracking == align.StateLocked:
+			stage = StageReady
+		case status.Tracking != "":
+			stage = StageAligning
+		case stage == StageProbing && status.Content != content.Unknown:
+			stage = StageReady
+		}
+		status.Stage = stage
+		status.StageSinceMS = src.stageAt.Load()
 		list = append(list, status)
 	}
 	return list
@@ -418,6 +476,7 @@ func (s *Session) capture(ctx context.Context, src *source) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
+		src.setStage(StageResolving)
 		stream, err := s.opts.Resolver.Resolve(ctx, input)
 		input.FailedResolver = ""
 		if err == nil {
@@ -428,9 +487,11 @@ func (s *Session) capture(ctx context.Context, src *source) {
 			}
 			src.err.Store(nil)
 			src.transportFailed.Store(false)
+			src.setStage(StageCapturing)
 			s.event("resolved", "source", src.profile.ID, "resolver", stream.Resolver)
 			capture := ingest.Capture{Format: func(f ingest.Format) { src.format.Store(&f) }, FFmpeg: s.opts.FFmpeg, Ring: src.ring}
 			err = capture.Run(ctx, stream, func(epochCtx context.Context, epoch uint64) {
+				src.setStage(StageBuffering)
 				first, err := src.ring.Wait(epochCtx, epoch)
 				if err != nil {
 					return
@@ -448,6 +509,7 @@ func (s *Session) capture(ctx context.Context, src *source) {
 				if !s.beginLane(epochCtx, src, l) {
 					return
 				}
+				src.setStage(StageProbing)
 				inspectCtx, stopInspect := context.WithCancel(epochCtx)
 				inspected := make(chan struct{})
 				go func() { defer close(inspected); s.inspectContent(inspectCtx, src, l, first) }()
@@ -493,6 +555,7 @@ func (s *Session) sourceError(src *source, stage string, err error) {
 	if stage == "capture" || stage == "input" {
 		src.transportFailed.Store(true)
 	}
+	src.setStage(StageFailed)
 	info := fmt.Sprintf("%s: %v", stage, err)
 	if stage == "capture" && err == io.EOF {
 		info = "直播流已断开，正在重连"
