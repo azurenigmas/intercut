@@ -26,9 +26,31 @@ type Preset struct {
 	Avatar   string        `json:"avatar,omitempty"`
 	Official bool          `json:"official,omitempty"`
 
-	input  platform.Input
-	key    string
-	bitmap *ui.Bitmap
+	input      platform.Input
+	key        string
+	bitmap     *ui.Bitmap
+	avatarPath string
+}
+
+// Custom avatar files are decoded only when a row actually needs the picture,
+// keeping startup and the Home first frame free of image decoding.
+var avatarBitmaps sync.Map // path -> *ui.Bitmap (or nil)
+
+func (e Preset) resolveAvatar() Preset {
+	if e.bitmap != nil || e.avatarPath == "" {
+		return e
+	}
+	if v, ok := avatarBitmaps.Load(e.avatarPath); ok {
+		e.bitmap, _ = v.(*ui.Bitmap)
+		return e
+	}
+	var bitmap *ui.Bitmap
+	if data, err := os.ReadFile(e.avatarPath); err == nil {
+		bitmap, _ = ui.DecodeBitmap(data)
+	}
+	avatarBitmaps.Store(e.avatarPath, bitmap)
+	e.bitmap = bitmap
+	return e
 }
 
 // LoadRoster reads the local preset list. Local entries take precedence over bundled rooms with the same key.
@@ -99,9 +121,7 @@ func parseRoster(path string, data []byte) ([]Preset, error) {
 			if !filepath.IsAbs(pathname) {
 				pathname = filepath.Join(filepath.Dir(path), pathname)
 			}
-			if data, err := os.ReadFile(pathname); err == nil {
-				e.bitmap, _ = ui.DecodeBitmap(data)
-			}
+			e.avatarPath = pathname
 		}
 	}
 	return entries, nil

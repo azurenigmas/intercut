@@ -62,6 +62,16 @@ type ProgramMonitor struct {
 	History, Plan []ProgramSpan
 }
 
+// ControlMonitor returns just the fields the stage controls read (direct
+// playback state and applied delay) without cloning or
+// resolving the timeline history and planned spans. Interface telemetry
+// stays lightweight while technical diagnostics are off.
+func (s *Session) ControlMonitor() ProgramMonitor {
+	m := ProgramMonitor{AppliedDelay: s.AppliedDelay()}
+	m.Direct = s.Ready() && m.AppliedDelay == 0
+	return m
+}
+
 func (s *Session) Monitor() ProgramMonitor {
 	s.telemetryMu.RLock()
 	m := ProgramMonitor{AppliedDelay: s.AppliedDelay(), NowMS: s.heard.Load() / 48, Levels: s.meterLU, MeterReady: s.meterReady, History: slices.Clone(s.committed), Plan: slices.Clone(s.preview)}

@@ -28,16 +28,16 @@ type SegmentItem struct {
 
 // Segmented builds a segmented radio control on ui.SegmentedBase whose active
 // pill glides smoothly between choices via MyGo shared-element Match physics.
-func Segmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, fillEqually bool) ui.Element {
-	return segmented(st, selected, label, items, fillEqually, false)
+func Segmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, fillEqually bool, onUserChange ...func()) ui.Element {
+	return segmented(st, selected, label, items, fillEqually, false, onUserChange...)
 }
 
 // CompactSegmented keeps several short labels fully visible in an equal-width row.
-func CompactSegmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem) ui.Element {
-	return segmented(st, selected, label, items, true, true)
+func CompactSegmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, onUserChange ...func()) ui.Element {
+	return segmented(st, selected, label, items, true, true, onUserChange...)
 }
 
-func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, fillEqually, compact bool) ui.Element {
+func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, fillEqually, compact bool, onUserChange ...func()) ui.Element {
 	pillTransition := segmentTransition()
 
 	parts := ui.SegmentedBase(selected)
@@ -46,22 +46,31 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 		Style(
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
-			s.Gap(theme.Space02),
-			s.Padding(theme.Space02),
 			s.BorderWidth(theme.Rim),
-			s.NoShrink(true),
+			s.MinWidth(0),
+			s.MaxWidth(s.Fill),
+			s.Overflow(s.Clip),
 			ui.Animate(motion.ThemeSurface),
 		).
 		Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
+			pad := m.Space(theme.Space02)
 			attr := s.Of(
 				s.Height(m.Height),
-				s.Radius(m.Radius),
+				s.Padding(pad),
+				s.Gap(pad),
+				s.Radius(m.ButtonRadius(m.Height)),
 				s.Background(p.Surface.Inset),
 				s.BorderColor(p.Border.Subtle),
 			)
-			if fillEqually {
+			if compact {
+				// Budget two glyphs (or an icon) and symmetric padding for
+				// each short option. An inline group must leave room for its
+				// sibling, even when the parent measures with unbounded width.
+				cell := max(m.Height, 2*theme.TextCaption.Size(st.Settings.Get().UIFontSize)+2*m.Space(theme.Space08))
+				attr = s.Of(attr, s.Width(float32(len(items))*(cell+pad)+pad+2*theme.Rim), s.NoShrink(true))
+			} else if fillEqually {
 				attr = s.Of(attr, s.Width(s.Fill))
 			}
 			return attr
@@ -95,11 +104,14 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 						textRole = theme.TextCaption
 						px = theme.Space04
 					}
-					innerH := m.Height - 2*(theme.Rim+theme.Space02)
-					innerR := max(float32(2), m.Radius-theme.Space02-theme.Rim)
+					outerR := m.ButtonRadius(m.Height)
+					innerPad := m.Space(theme.Space02) + theme.Rim
+					innerH := m.Height - 2*innerPad
+					innerR := m.Concentric(outerR, innerPad)
 					attr := s.Of(
+						s.MinWidth(0),
 						s.Height(innerH),
-						s.Padding(0, px),
+						s.Padding(0, m.Space(px)),
 						s.Radius(innerR),
 						s.TextColor(ink),
 						s.FontSize(textRole.Size(sz)),
@@ -110,10 +122,13 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 						attr = s.Of(attr, s.Hover(s.TextColor(p.Text.Default)))
 					}
 					if fillEqually {
-						attr = s.Of(attr, s.Grow(1), s.Basis(0))
+						attr = s.Of(attr, s.Grow(1), s.Basis(0), s.Overflow(s.Clip))
 					}
 					return attr
 				}))
+			if len(onUserChange) > 0 && onUserChange[0] != nil {
+				seg.OnChange(onUserChange[0])
+			}
 
 			if it.Tooltip != "" {
 				seg.Tooltip(it.Tooltip)
@@ -129,7 +144,8 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 						s.Dynamic(func() s.Attr {
 							p := st.Palette.Get()
 							m := st.Controls.Get()
-							innerR := max(float32(2), m.Radius-theme.Space02-theme.Rim)
+							innerPad := m.Space(theme.Space02) + theme.Rim
+							innerR := m.Concentric(m.ButtonRadius(m.Height), innerPad)
 							if p.StageControls {
 								return s.Of(
 									s.Radius(innerR),
@@ -149,7 +165,8 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 				ui.Row().Style(
 					s.Align(s.Center),
 					s.Justify(s.Center),
-					s.Gap(theme.Space06),
+					s.MinWidth(0),
+					s.Gap(func() float32 { return st.Controls.Get().Space(theme.Space06) }),
 				).Children(func() {
 					if it.IconOnly {
 						ui.Image(it.Icon.SVG()).PassThrough(true).Style(s.Dynamic(func() s.Attr {
@@ -163,7 +180,7 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 						}))
 					}
 					if !it.IconOnly && it.Label != "" {
-						ui.Text(it.Label).Style(s.SingleLine(true))
+						ui.Text(it.Label).Style(s.SingleLine(true), s.MinWidth(0), s.Ellipsis("…"))
 					}
 				})
 			})
@@ -173,7 +190,7 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 
 // GlassSegmented renders a sleek, full-pill recessed glass switcher with a
 // luminous floating thumb that glides between peer views (e.g. 我的 / 在线 / 分组).
-func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, counts []func() string) ui.Element {
+func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, counts []func() string, onUserChange ...func()) ui.Element {
 	pillTransition := segmentTransition()
 
 	parts := ui.SegmentedBase(selected)
@@ -183,8 +200,6 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 			s.Width(s.Fill),
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
-			s.Gap(theme.Space02),
-			s.Padding(3),
 			s.NoShrink(true),
 			ui.Animate(motion.ThemeSurface),
 		).
@@ -195,9 +210,12 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 			if p.StageControls {
 				bg = p.Stage.Track
 			}
+			h := m.Height + 2*m.Space(1)
 			return s.Of(
-				s.Height(m.Height+2),
-				s.Radius((m.Height+2)/2),
+				s.Height(h),
+				s.Padding(m.Space(2)),
+				s.Gap(m.Space(theme.Space02)),
+				s.Radius(theme.Pill(h)),
 				s.Background(bg),
 				s.BorderWidth(theme.Rim),
 				s.BorderColor(p.Border.Subtle),
@@ -232,10 +250,12 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 							ink = p.Text.Heading
 							weight = s.Semibold
 						}
-						innerH := m.Height - 4
+						innerH := m.Height - 2*m.Space(1)
 						attr := s.Of(
+							s.MinWidth(0),
 							s.Height(innerH),
-							s.Radius(innerH/2),
+							s.Padding(0, m.Space(theme.Space04)),
+							s.Radius(theme.Pill(innerH)),
 							s.TextColor(ink),
 							s.FontSize(theme.TextSmall.Size(sz)),
 							s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
@@ -249,6 +269,9 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 				if it.Tooltip != "" {
 					seg.Tooltip(it.Tooltip)
 				}
+				if len(onUserChange) > 0 && onUserChange[0] != nil {
+					seg.OnChange(onUserChange[0])
+				}
 				seg.Children(func() {
 					ui.Show(isActive, func() {
 						ui.Box().PassThrough(true).Style(
@@ -257,7 +280,7 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 							ui.Animate(pillTransition),
 							s.Dynamic(func() s.Attr {
 								p := st.Palette.Get()
-								innerH := st.Controls.Get().Height - 4
+								innerH := st.Controls.Get().Height - 2*st.Controls.Get().Space(1)
 								if p.StageControls {
 									return s.Of(
 										s.Radius(innerH/2),
@@ -273,8 +296,8 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 							}),
 						)
 					})
-					ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space04)).Children(func() {
-						ui.Text(it.Label).Style(s.SingleLine(true))
+					ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0), s.Gap(func() float32 { return st.Controls.Get().Space(theme.Space04) })).Children(func() {
+						ui.Text(it.Label).Style(s.SingleLine(true), s.MinWidth(0), s.Ellipsis("…"))
 						segmentCount(st, countFn, isActive, true)
 					})
 				})
@@ -284,7 +307,7 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 
 // SoftPills renders an unboxed, whisper-quiet row of borderless filter chips
 // with restrained icon opacity so brand colors never clash with the studio UI.
-func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, counts []func() string) ui.Element {
+func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []SegmentItem, counts []func() string, onUserChange ...func()) ui.Element {
 	pillTransition := segmentTransition()
 
 	parts := ui.SegmentedBase(selected)
@@ -293,7 +316,7 @@ func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []
 		Style(
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
-			s.Gap(theme.Space04),
+			s.Gap(func() float32 { return st.Controls.Get().Space(theme.Space04) }),
 			s.NoShrink(true),
 		).
 		Children(func() {
@@ -322,15 +345,15 @@ func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []
 						if active {
 							ink = p.Text.Heading
 						}
-						h := m.InlineHeight - 2
-						px := theme.Space08
+						h := m.InlineHeight
+						px := m.Space(theme.Space08)
 						if it.IconOnly {
-							px = theme.Space06
+							px = m.Space(theme.Space06)
 						}
 						attr := s.Of(
 							s.Height(h),
 							s.Padding(0, px),
-							s.Radius(h/2),
+							s.Radius(theme.Pill(h)),
 							s.TextColor(ink),
 							s.FontSize(theme.TextCaption.Size(sz)),
 							s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
@@ -344,6 +367,9 @@ func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []
 				if it.Tooltip != "" {
 					seg.Tooltip(it.Tooltip)
 				}
+				if len(onUserChange) > 0 && onUserChange[0] != nil {
+					seg.OnChange(onUserChange[0])
+				}
 				seg.Children(func() {
 					ui.Show(isActive, func() {
 						ui.Box().PassThrough(true).Style(
@@ -352,7 +378,7 @@ func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []
 							ui.Animate(pillTransition),
 							s.Dynamic(func() s.Attr {
 								p := st.Palette.Get()
-								h := st.Controls.Get().InlineHeight - 2
+								h := st.Controls.Get().InlineHeight
 								if p.StageControls {
 									return s.Of(
 										s.Radius(h/2),

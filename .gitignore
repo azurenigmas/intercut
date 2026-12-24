@@ -35,6 +35,8 @@
 *.flv
 *.mov
 *.wav
+!/internal/ui/sfx/ic_*.wav
+!/android/app/src/main/res/raw/ic_*.wav
 *.pcm
 *.aac
 *.mp3

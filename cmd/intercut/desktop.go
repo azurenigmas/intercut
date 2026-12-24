@@ -36,6 +36,7 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 	var session *live.Session
 	var failure error
 	var starting bool
+	var startToken int
 	var playing, muted atomic.Bool
 	var pumpDone chan struct{}
 
@@ -70,25 +71,45 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 				}
 				st.Playback = func(on, mute bool) {
 					muted.Store(mute || silent)
-					if on && !playing.Load() && session != nil {
+					if !on {
+						// Leaving the stage pauses playback without tearing down
+						// an established session; a start still in flight is
+						// invalidated so it cannot land late.
+						playing.Store(false)
+						if starting {
+							startToken++
+							starting = false
+						}
+						return
+					}
+					if !playing.Load() && session != nil {
 						session.RequestRefresh()
 					}
-					playing.Store(on)
-					if !on || session != nil || starting || failure != nil {
+					playing.Store(true)
+					if session != nil || starting || failure != nil {
 						return
 					}
 					starting = true
+					startToken++
+					token := startToken
 					go func() {
 						opts, err := desktopLiveOptions()
 						win.Update(func() {
-							if ctx.Err() != nil {
+							if ctx.Err() != nil || token != startToken {
 								return
 							}
-							starting, failure = false, err
-							if failure != nil {
+							starting = false
+							if err != nil {
+								failure = err
 								st.Problem.Set(failure.Error())
 								return
 							}
+							if !playing.Load() {
+								// Cancelled before options resolved: leave failure
+								// untouched and start fresh on the next play.
+								return
+							}
+							failure = nil
 							current := st.Workspace.Peek()
 							opts.Settings = current.Settings
 							session = live.New(ctx, opts)
@@ -224,6 +245,9 @@ func presentDesktop(ctx context.Context, win *mygo.Window, st *shell.State, sess
 	var lastStatus time.Time
 	var statuses []live.Status
 	var active, wasMuted bool
+	var wasStage, lastDiag bool
+	var lastDirect bool
+	var lastDelay int
 	for {
 		select {
 		case <-ctx.Done():
@@ -287,17 +311,35 @@ func presentDesktop(ctx context.Context, win *mygo.Window, st *shell.State, sess
 			}
 			if now.Sub(lastStatus) >= 250*time.Millisecond {
 				lastStatus = now
-				current := session.Status()
-				monitor := session.Monitor()
-				if !slices.Equal(statuses, current) || run {
-					statuses = current
-					epoch := generation
-					win.Update(func() {
-						if ctx.Err() == nil && epoch == session.Generation() {
-							st.UpdateMonitor(current, monitor)
-						}
-					})
+				stageVisible := st.StageVisible()
+				diag := st.DiagnosticsEnabled()
+				if stageVisible {
+					current := session.Status()
+					statusChanged := !slices.Equal(statuses, current)
+					// Timeline history and level data are only computed when
+					// technical diagnostics are on; controls still receive the
+					// direct flag and applied delay every tick.
+					var monitor live.ProgramMonitor
+					if diag {
+						monitor = session.Monitor()
+					} else {
+						monitor = session.ControlMonitor()
+					}
+					wake := !wasStage || diag != lastDiag
+					controlChanged := monitor.Direct != lastDirect || monitor.AppliedDelay != lastDelay
+					lastDirect, lastDelay = monitor.Direct, monitor.AppliedDelay
+					if wake || statusChanged || (run && diag) || controlChanged {
+						statuses = current
+						epoch := generation
+						delivered := monitor
+						win.Update(func() {
+							if ctx.Err() == nil && epoch == session.Generation() && st.Page.Peek() == shell.Stage {
+								st.UpdateMonitor(current, delivered)
+							}
+						})
+					}
 				}
+				wasStage, lastDiag = stageVisible, diag
 			}
 			if !active || pending.Load() {
 				continue

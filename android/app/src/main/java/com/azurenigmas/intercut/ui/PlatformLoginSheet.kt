@@ -37,27 +37,61 @@ class PlatformLoginSheet(
     private var webView: WebView? = null
     private val prefs by lazy { context.getSharedPreferences("stage", Context.MODE_PRIVATE) }
     private val isolated by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
-    private fun profileName(platform: Platform) = "intercut_${platform.name}"
+    private fun profileName(platform: Platform) = profileNameOf(platform)
     private fun wasOpened(platform: Platform) = prefs.getBoolean(profileName(platform), false)
-    private fun domain(platform: Platform) = when (platform) {
-        Platform.BILIBILI -> "bilibili.com"
-        Platform.HUYA -> "huya.com"
-        Platform.DOUYU -> "douyu.com"
-        Platform.DOUYIN -> "douyin.com"
-    }
+    private fun domain(platform: Platform) = domainOf(platform)
 
-    private fun cookies(platform: Platform): CookieManager =
-        if (isolated) ProfileStore.getInstance().getOrCreateProfile(profileName(platform)).cookieManager
-        else CookieManager.getInstance()
+    private fun cookies(platform: Platform): CookieManager = cookiesOf(context, platform)
 
     fun biliCookies(): CookieManager? = cookiesFor(Platform.BILIBILI)
 
-    fun cookiesFor(platform: Platform): CookieManager? = if (wasOpened(platform)) cookies(platform) else null
+    fun cookiesFor(platform: Platform): CookieManager? =
+        if (wasOpened(platform)) cookies(platform) else null
 
-    fun signedIn(platform: Platform): Boolean {
-        if (!wasOpened(platform)) return false
-        val url = PlatformLabels.mobileLoginUrl(platform)
-        return hasSession(platform, url) || hasSession(platform, "https://${domain(platform)}/")
+    fun signedIn(platform: Platform): Boolean = signedIn(context, platform)
+
+    companion object {
+        fun profileNameOf(platform: Platform) = "intercut_${platform.name}"
+
+        fun domainOf(platform: Platform) = when (platform) {
+            Platform.BILIBILI -> "bilibili.com"
+            Platform.HUYA -> "huya.com"
+            Platform.DOUYU -> "douyu.com"
+            Platform.DOUYIN -> "douyin.com"
+        }
+
+        private fun prefsOf(context: Context) =
+            context.applicationContext.getSharedPreferences("stage", Context.MODE_PRIVATE)
+
+        private fun isolatedWebView() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+        fun cookiesOf(context: Context, platform: Platform): CookieManager =
+            if (isolatedWebView()) ProfileStore.getInstance().getOrCreateProfile(profileNameOf(platform)).cookieManager
+            else CookieManager.getInstance()
+
+        fun cookiesFor(context: Context, platform: Platform): CookieManager? =
+            if (prefsOf(context).getBoolean(profileNameOf(platform), false)) cookiesOf(context, platform) else null
+
+        fun biliCookies(context: Context): CookieManager? = cookiesFor(context, Platform.BILIBILI)
+
+        fun hasSessionIn(cookies: CookieManager, platform: Platform, url: String): Boolean {
+            val names = cookies.getCookie(url).orEmpty().split(';')
+                .filter { it.substringAfter('=', "").isNotBlank() }
+                .map { it.trim().substringBefore('=') }
+            return when (platform) {
+                Platform.BILIBILI -> "SESSDATA" in names
+                Platform.HUYA -> "yyuid" in names || "udb_uid" in names
+                Platform.DOUYU -> "acf_uid" in names || "acf_auth" in names
+                Platform.DOUYIN -> "sessionid" in names || "sid_tt" in names
+            }
+        }
+
+        fun signedIn(context: Context, platform: Platform): Boolean {
+            if (!prefsOf(context).getBoolean(profileNameOf(platform), false)) return false
+            val manager = cookiesOf(context, platform)
+            return hasSessionIn(manager, platform, PlatformLabels.mobileLoginUrl(platform)) ||
+                hasSessionIn(manager, platform, "https://${domainOf(platform)}/")
+        }
     }
 
     fun logout(platform: Platform, done: () -> Unit) {
@@ -179,16 +213,8 @@ class PlatformLoginSheet(
         }
     }
 
-    private fun hasSession(platform: Platform, url: String): Boolean {
-        val cookies = cookies(platform).getCookie(url).orEmpty().split(';')
-            .filter { it.substringAfter('=', "").isNotBlank() }.map { it.trim().substringBefore('=') }
-        return when (platform) {
-            Platform.BILIBILI -> "SESSDATA" in cookies
-            Platform.HUYA -> "yyuid" in cookies || "udb_uid" in cookies
-            Platform.DOUYU -> "acf_uid" in cookies || "acf_auth" in cookies
-            Platform.DOUYIN -> "sessionid" in cookies || "sid_tt" in cookies
-        }
-    }
+    private fun hasSession(platform: Platform, url: String): Boolean =
+        hasSessionIn(cookies(platform), platform, url)
 
     fun teardownWebView() {
         webView?.let { wv ->

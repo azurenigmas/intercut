@@ -21,9 +21,9 @@ func welcomeView(st *State, viewport func() ui.Size, nav navigation) {
 	if st.hasWindow {
 		gpuReady = func() bool { return st.gpuReady }
 	}
-	ink, fields := motion.IntroWhen(func() bool { return st.guide.Get() < 0 }, gpuReady)
+	ink, _ := motion.IntroWhen(func() bool { return st.guide.Get() < 0 }, gpuReady)
 	home := func() bool { return st.Page.Get() == Home }
-	scene := components.NewSectorScene(st.Theme, home, nav.expand.Get, fields.Get, nav.homeOpacity)
+	scene := components.NewSectorScene(st.Theme, home, nav.expand.Get, nav.homeOpacity)
 	for _, entry := range []struct {
 		side  components.Sector
 		page  Page

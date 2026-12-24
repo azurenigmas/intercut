@@ -119,7 +119,7 @@ func (d *desktopAccounts) Run(k platform.Kind, a shell.AccountAction, done func(
 	if w := d.windows[k]; w != nil && a != shell.CheckAccount {
 		w.Restore()
 		w.Focus()
-		done(false, errors.New("登录窗口已打开"))
+		done(false, shell.ErrLoginWindowOpen)
 		return
 	}
 	check := func() {

@@ -237,6 +237,7 @@ type LinkCapsuleOptions struct {
 	BadgeLabel  func() string
 	Placeholder string
 	Label       string
+	AutoFocus   bool
 	OnSubmit    func()
 }
 
@@ -247,8 +248,6 @@ func LinkCapsule(st *theme.Store, opts LinkCapsuleOptions) ui.Element {
 		Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
-			s.Padding(0, theme.Space10),
-			s.Gap(theme.Space08),
 			s.BorderWidth(theme.Rim),
 			ui.Animate(motion.Control),
 		).
@@ -262,8 +261,10 @@ func LinkCapsule(st *theme.Store, opts LinkCapsuleOptions) ui.Element {
 				border = p.Stage.Outline
 			}
 			return s.Of(
-				s.Height(m.Height+2),
-				s.Radius((m.Height+2)/2),
+				s.Height(m.Height+2*m.Space(1)),
+				s.Padding(0, m.Space(theme.Space10)),
+				s.Gap(m.Space(theme.Space08)),
+				s.Radius(theme.Pill(m.Height+2*m.Space(1))),
 				s.Background(bg),
 				s.BorderColor(border),
 				s.FocusWithin(
@@ -313,6 +314,9 @@ func LinkCapsule(st *theme.Store, opts LinkCapsuleOptions) ui.Element {
 					)
 				}),
 			)
+		if opts.AutoFocus {
+			field.AutoFocus()
+		}
 		if opts.Busy != nil {
 			ui.Show(opts.Busy, func() {
 				loading.Ring(loading.Options{Size: 14}).Label("解析中")
@@ -336,16 +340,52 @@ func NoticePanel(root ui.Element, st *theme.Store) ui.Element {
 	return root.Style(
 		s.Direction(s.Horizontal),
 		s.Align(s.Center),
-		s.Gap(theme.Space08),
-		s.Padding(theme.Space12),
 		s.MaxWidth(450),
 		ui.Animate(motion.DepthOverlay),
 		s.Enter(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
 		s.Exit(s.Opacity(0), s.Y(-8), s.Scale(0.96)),
 		s.Dynamic(func() s.Attr {
-			return s.Radius(st.Controls.Get().PanelRadius)
+			m := st.Controls.Get()
+			return s.Of(
+				s.Radius(m.PanelRadius),
+				s.Gap(m.Space(theme.Space08)),
+				s.Padding(m.Space(theme.Space12)),
+			)
 		}),
 	)
+}
+
+// NoticeActionButton renders the shared inline action used by notices and
+// toasts, so every notification surface speaks the same button language.
+func NoticeActionButton(st *theme.Store, label string, onClick func()) ui.Element {
+	return Button(st, ButtonOptions{
+		Label:   label,
+		Text:    func() string { return label },
+		Kind:    SubtleButton,
+		Size:    CompactButton,
+		Round:   true,
+		OnClick: onClick,
+	})
+}
+
+// NoticeCloseButton renders the shared dismiss control for notices and toasts.
+func NoticeCloseButton(st *theme.Store, label string, onClick func(), onFocus ...func(bool)) ui.Element {
+	if label == "" {
+		label = "关闭"
+	}
+	el := IconButton(st, IconButtonOptions{
+		Label:   label,
+		Tooltip: label,
+		Icon:    icons.X,
+		Kind:    SubtleButton,
+		Size:    CompactButton,
+		Round:   true,
+		OnClick: onClick,
+	})
+	if len(onFocus) > 0 && onFocus[0] != nil {
+		el.OnFocus(onFocus[0])
+	}
+	return el
 }
 func NoticeTitle[T ui.StringValue](st *theme.Store, title T) ui.Element {
 	return Label(st, title, theme.TextLabel, false).Style(s.FontWeight(s.Medium), s.Dynamic(func() s.Attr { return s.TextColor(st.Palette.Get().Text.Heading) }))
@@ -371,26 +411,14 @@ func ToastCard(st *theme.Store, t ui.ToastParts) ui.Element {
 			}
 		})
 		if t.Action != "" {
-			t.ActionButton().Label(t.Action).Style(s.Cursor(s.CursorPointer), s.Padding(theme.Space06), s.Dynamic(func() s.Attr { return s.TextColor(st.Palette.Get().Accent.Foreground) })).Children(func() { ui.Text(t.Action) })
+			NoticeActionButton(st, t.Action, func() {
+				t.Dismiss()
+				if t.OnAction != nil {
+					t.OnAction()
+				}
+			})
 		}
-		t.CloseButton().Label("关闭").Style(
-			s.Width(24), s.Height(24), s.Radius(12),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.Cursor(s.CursorPointer),
-			ui.Animate(motion.Control),
-			s.Dynamic(func() s.Attr {
-				p := st.Palette.Get()
-				return s.Of(
-					s.TextColor(p.Icon.Muted),
-					s.Hover(s.Background(p.Ghost.Hover), s.TextColor(p.Text.Heading)),
-				)
-			}),
-		).Children(func() {
-			ui.Icon(icons.X.SVG()).Style(s.Dynamic(func() s.Attr {
-				sz := st.Controls.Get().InlineIcon
-				return s.Of(s.Width(sz), s.Height(sz))
-			}))
-		})
+		NoticeCloseButton(st, "关闭", t.Dismiss)
 	})
 }
 
@@ -402,8 +430,10 @@ func SettingRow(st *theme.Store, title, note string, trailing func()) ui.Element
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Gap(theme.Space12),
-			s.Padding(theme.Space06, 0),
+			s.Dynamic(func() s.Attr {
+				m := st.Controls.Get()
+				return s.Of(s.Gap(m.Space(theme.Space12)), s.Padding(m.Space(theme.Space06), 0))
+			}),
 		).
 		Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space02)).Children(func() {
@@ -436,7 +466,7 @@ func SettingRow(st *theme.Store, title, note string, trailing func()) ui.Element
 				}
 			})
 			if trailing != nil {
-				ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(trailing)
+				ui.Row().Style(s.Align(s.End), s.Justify(s.End), s.Shrink(1), s.MaxWidth(s.Percent(64))).Children(trailing)
 			}
 		})
 }
@@ -447,7 +477,7 @@ type swatchRingID struct{ group uint64 }
 
 // AccentSwatches renders Intercut's six Cosmofi accent swatches with a
 // spring-gliding Oklab selection ring.
-func AccentSwatches(st *theme.Store) ui.Element {
+func AccentSwatches(st *theme.Store, onPick ...func()) ui.Element {
 	ringID := swatchRingID{group: swatchSeq.Add(1)}
 	ringTrans := motion.MatchPill(ringID)
 
@@ -463,40 +493,47 @@ func AccentSwatches(st *theme.Store) ui.Element {
 				ui.ButtonBase().
 					Label(a.Label()).
 					Tooltip(a.Label()).
-					OnClick(func() { st.SetAccent(a) }).
+					OnClick(func() {
+						st.SetAccent(a)
+						if len(onPick) > 0 && onPick[0] != nil {
+							onPick[0]()
+						}
+					}).
 					Style(
-						s.Width(24),
-						s.Height(24),
-						s.Radius(12),
 						s.Align(s.Center),
 						s.Justify(s.Center),
 						s.Cursor(s.CursorPointer),
 						s.Hover(s.Scale(1.08)),
 						s.Pressed(s.Scale(0.92)),
 						ui.Animate(motion.Control),
+						s.Dynamic(func() s.Attr {
+							m := st.Controls.Get()
+							d := 24 * m.Scale
+							return s.Of(s.Width(d), s.Height(d), s.Radius(d/2), s.HitSlop(4*m.Scale))
+						}),
 					).
 					Children(func() {
 						ui.Show(isChosen, func() {
 							ui.Box().Style(
 								s.Position(s.Absolute),
-								s.Left(0), s.Top(0), s.Width(24), s.Height(24),
-								s.Radius(12),
+								s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 								s.BorderWidth(1.6),
 								ui.Animate(ringTrans),
 								s.Dynamic(func() s.Attr {
 									p := st.Palette.Get()
-									return s.BorderColor(p.Families[a].Foreground)
+									m := st.Controls.Get()
+									d := 24 * m.Scale
+									return s.Of(s.Width(d), s.Height(d), s.Radius(d/2), s.BorderColor(p.Families[a].Foreground))
 								}),
 							)
 						})
 						ui.Box().Style(
-							s.Width(16),
-							s.Height(16),
-							s.Radius(8),
 							ui.Animate(motion.ThemeSurface),
 							s.Dynamic(func() s.Attr {
 								p := st.Palette.Get()
-								return s.Background(p.Families[a].Foreground)
+								m := st.Controls.Get()
+								d := 16 * m.Scale
+								return s.Of(s.Width(d), s.Height(d), s.Radius(d/2), s.Background(p.Families[a].Foreground))
 							}),
 						)
 					})
@@ -512,18 +549,22 @@ func ActionDock(st *theme.Store, label string, groups ...func()) ui.Element {
 		Label(label).
 		Style(
 			s.Align(s.Center),
-			s.Gap(theme.Space06),
-			s.Padding(theme.Space04, theme.Space06),
 			s.BorderWidth(theme.Rim),
 			ui.Animate(motion.Dock),
 			s.Enter(s.Opacity(0), s.Y(theme.Space16), s.Scale(0.94)),
 			s.Exit(s.Opacity(0), s.Y(theme.Space10), s.Scale(0.96)),
-		)
+		).
+		Style(s.Dynamic(func() s.Attr {
+			m := st.Controls.Get()
+			return s.Of(
+				s.Gap(m.Space(theme.Space06)),
+				s.Padding(m.Space(theme.Space04), m.Space(theme.Space06)),
+				s.Radius(m.DockRadius),
+			)
+		}))
 
 	if ui.Untrack(st.Palette.Get).StageControls {
-		GlassPanel(el, st, 0.25).Style(s.Dynamic(func() s.Attr {
-			return s.Radius(st.Controls.Get().DockRadius)
-		}))
+		GlassPanel(el, st, 0.25)
 	} else {
 		el.Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
@@ -543,9 +584,9 @@ func ActionDock(st *theme.Store, label string, groups ...func()) ui.Element {
 	return el.Children(func() {
 		for idx, group := range groups {
 			if idx > 0 {
-				HairlineV(st, theme.Space20).Style(s.Background(func() s.Color { return st.Palette.Get().Stage.Icon.Alpha(.32) }))
+				HairlineV(st, 20*st.Controls.Peek().Scale).Style(s.Background(func() s.Color { return st.Palette.Get().Stage.Icon.Alpha(.32) }))
 			}
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space04)).Children(group)
+			ui.Row().Style(s.Align(s.Center), s.Gap(func() float32 { return st.Controls.Get().Space(theme.Space04) })).Children(group)
 		}
 	})
 }

@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.azurenigmas.intercut.data.KplScheduleClient
 import com.azurenigmas.intercut.design.ColorPalette
+import com.azurenigmas.intercut.design.Sfx
 import com.azurenigmas.intercut.design.ThemeManager
 import com.azurenigmas.intercut.ui.RootStageContainer
 import kotlinx.coroutines.isActive
@@ -40,6 +41,9 @@ class MainActivity : ComponentActivity() {
         preferHighestRefreshRate()
 
         themeManager = (application as IntercutApp).themeManager
+        val silentTest = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            intent.getBooleanExtra("silent_test", false)
+        Sfx.setSilent(silentTest)
         backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (!rootView.handleBack()) {
@@ -94,8 +98,7 @@ class MainActivity : ComponentActivity() {
             rootView.applyPalette(palette)
         }
 
-        rootView.stageView.muted = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
-            intent.getBooleanExtra("silent_test", false)
+        rootView.stageView.muted = silentTest
         rootView.postOnAnimation { rootView.stageView.warmPlayer() }
         lifecycleScope.launch {
             rootView.loadCatalog()
@@ -159,15 +162,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Sfx.setForeground(true)
         rootView.stageView.resume()
     }
 
     override fun onStop() {
+        Sfx.setForeground(false)
         rootView.stageView.pause()
         super.onStop()
     }
 
     override fun onDestroy() {
+        Sfx.release()
         rootView.release()
         unsubscribeTheme?.invoke()
         unsubscribeTheme = null

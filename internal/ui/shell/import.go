@@ -74,16 +74,32 @@ func submitLinks(c *ui.Context, ctx context.Context, st *State, raw string, done
 		done("")
 		return
 	}
+	// A submission belongs to the page that started it. Navigating away (or
+	// starting a newer submission) cancels the request so late results can
+	// never import into a different page or clear a newer request's busy state.
+	if st.importCancel != nil {
+		st.importCancel()
+	}
+	reqCtx, cancel := context.WithCancel(ctx)
+	st.importGen++
+	gen := st.importGen
+	st.importCancel = cancel
 	libraryOnly := st.Page.Peek() == Preferences
+	importFn := st.ImportInputs
+	if importFn == nil {
+		importFn = platform.ImportInputs
+	}
 	go func() {
-		inputs := platform.ImportInputs(ctx, raw)
-		if ctx.Err() != nil {
+		inputs := importFn(reqCtx, raw)
+		if reqCtx.Err() != nil {
 			return
 		}
 		c.Post(func() {
-			if ctx.Err() != nil {
+			defer cancel()
+			if reqCtx.Err() != nil || gen != st.importGen {
 				return
 			}
+			st.importCancel = nil
 			// Short link expansion can finish after content verification.
 			if !libraryOnly && ui.Untrack(st.nonMatchOnly) {
 				done("")
@@ -108,6 +124,9 @@ func submitLinks(c *ui.Context, ctx context.Context, st *State, raw string, done
 				}
 				done(inputKey(inputs[0]))
 			default:
+				if n > 0 {
+					st.sfxConfirm()
+				}
 				done(inputKey(inputs[0]))
 			}
 		})
@@ -245,59 +264,38 @@ func clipboardToast(st *State, t ui.ToastParts, offer importOffer, viewport func
 				}),
 			)
 			components.NoticeTitle(st.StageTheme, t.Title)
-			components.Button(st.StageTheme, components.ButtonOptions{
-				Label: t.Action, Kind: components.PrimaryButton, Size: components.CompactButton,
-				OnClick: func() {
-					if st.offer.Peek() != offer || !st.ClipboardWatch.Peek() {
+			components.NoticeActionButton(st.StageTheme, t.Action, func() {
+				if st.offer.Peek() != offer || !st.ClipboardWatch.Peek() {
+					return
+				}
+				// Native clipboard notifications are debounced. Recheck before
+				// committing if the clipboard changed during that interval.
+				if st.ScanClipboard != nil {
+					raw := c.Clipboard().Text()
+					if raw != st.clipboardText.Peek() {
+						st.ClipboardText(raw)
 						return
 					}
-					// Native clipboard notifications are debounced. Recheck before
-					// committing if the clipboard changed during that interval.
-					if st.ScanClipboard != nil {
-						raw := c.Clipboard().Text()
-						if raw != st.clipboardText.Peek() {
-							st.ClipboardText(raw)
-							return
-						}
-					}
-					st.importFlight.Set(offer.key)
-					if n, err := st.importRooms([]platform.Input{offer.input}, st.Page.Peek() == Preferences); err != nil || n == 0 {
-						st.importFlight.Set("")
-						if err != nil {
-							saveError(c, err)
-							return
-						}
-						st.dismissOffer()
+				}
+				st.importFlight.Set(offer.key)
+				if n, err := st.importRooms([]platform.Input{offer.input}, st.Page.Peek() == Preferences); err != nil || n == 0 {
+					st.importFlight.Set("")
+					if err != nil {
+						saveError(c, err)
 						return
 					}
 					st.dismissOffer()
-					c.After(motion.Scene, func() {
-						if st.importFlight.Peek() == offer.key {
-							st.importFlight.Set("")
-						}
-					})
-				},
+					return
+				}
+				st.sfxConfirm()
+				st.dismissOffer()
+				c.After(motion.Scene, func() {
+					if st.importFlight.Peek() == offer.key {
+						st.importFlight.Set("")
+					}
+				})
 			}).OnFocus(func(in bool) { focused = in; pause() })
-			t.CloseButton().Label("关闭导入提示").Style(
-				s.Dynamic(func() s.Attr {
-					m := st.Theme.Controls.Get()
-					return s.Of(s.Width(m.InlineHeight), s.Height(m.InlineHeight), s.Radius(m.InlineHeight/2))
-				}),
-				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-				ui.Animate(motion.Control),
-				s.Dynamic(func() s.Attr {
-					p := st.StageTheme.Palette.Get()
-					return s.Of(
-						s.TextColor(p.Stage.Icon),
-						s.Hover(s.Background(p.Ghost.Hover), s.TextColor(p.Stage.Text)),
-					)
-				}),
-			).OnFocus(func(in bool) { focused = in; pause() }).Children(func() {
-				ui.Icon(icons.X.SVG()).Style(s.Dynamic(func() s.Attr {
-					sz := st.StageTheme.Controls.Get().InlineIcon + 1
-					return s.Of(s.Width(sz), s.Height(sz))
-				}))
-			})
+			components.NoticeCloseButton(st.StageTheme, "关闭导入提示", t.Dismiss, func(in bool) { focused = in; pause() })
 		})
 		progress = ui.Box().Style(s.Width(s.Fill), s.Height(theme.Rim)).PassThrough(true).
 			Draw(func(p *ui.Painter, r ui.Rect) {

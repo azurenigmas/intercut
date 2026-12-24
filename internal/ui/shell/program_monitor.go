@@ -101,7 +101,9 @@ func (st *State) stageEmpty() bool {
 }
 
 func (st *State) stageIdle() bool {
-	return st.sourceCount() == 0 && st.Problem.Get() == "" && !st.inputBusy.Get() && !st.FullScreen.Get()
+	// An empty stage only. A configured roster whose sources are all muted or
+	// disabled is the distinct "已静音" state with its 管理来源 recovery entry.
+	return len(st.Workspace.Get().Casters) == 0 && st.Problem.Get() == "" && !st.inputBusy.Get() && !st.FullScreen.Get()
 }
 
 func (st *State) centerImport() bool {
@@ -117,7 +119,7 @@ func standbyFrame(r ui.Rect) ui.Rect {
 func standbyMonitor(ctx context.Context, st *State, dockOpen func() bool) {
 	c := ui.Current()
 	paste := func() {
-		if st.linkPending || !ui.Untrack(st.centerImport) {
+		if st.linkPending || !st.stageShortcutAllowed(c) || !ui.Untrack(st.centerImport) {
 			return
 		}
 		raw := c.Clipboard().Text()
@@ -338,6 +340,9 @@ func monitorStatus(st *State) {
 		if problem := st.Problem.Get(); problem != "" {
 			return problem
 		}
+		if st.allMuted() {
+			return "本场主播均已静音或停用"
+		}
 		for _, v := range st.Status.Get() {
 			if v.Lost && v.Detail != "" {
 				if !st.diagnostics.Get() && !detailOpen.Get() {
@@ -374,6 +379,9 @@ func monitorStatus(st *State) {
 							if phase.Get() == phaseAligning {
 								return p.Accent.Foreground
 							}
+							if st.allMuted() {
+								return p.Stage.Muted
+							}
 							return p.Status.Danger.Foreground
 						})
 					})
@@ -384,6 +392,9 @@ func monitorStatus(st *State) {
 						case phaseAligning:
 							return "正在同步解说与画面"
 						default:
+							if st.allMuted() {
+								return "已静音"
+							}
 							return "信号中断"
 						}
 					}).Style(
@@ -465,59 +476,71 @@ func monitorStatus(st *State) {
 
 				// Inline cancel / retry / details actions inside the status capsule.
 				ui.Show(func() bool {
-					return st.sourceCount() > 0 && !st.stageIdle()
+					return (st.sourceCount() > 0 || st.allMuted()) && !st.stageIdle()
 				}, func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
-						ui.Show(func() bool { return phase.Get() == phaseStandby }, func() {
-							if st.Refresh != nil {
-								components.Button(st.StageTheme, components.ButtonOptions{
-									Label:   "重试",
-									Tooltip: "重新连接当前直播间",
-									Kind:    components.FilledButton,
-									Size:    components.CompactButton,
-									Round:   true,
-									OnClick: func() { st.Refresh() },
-								})
-							}
-							ui.Show(func() bool {
-								return !st.diagnostics.Get() && rawError.Get() != "" && rawError.Get() != st.Problem.Get()
-							}, func() {
-								components.Button(st.StageTheme, components.ButtonOptions{
-									Label: "连接详情",
-									Text: func() string {
-										if detailOpen.Get() {
-											return "收起详情"
-										}
-										return "查看详情"
-									},
-									Kind:    components.SubtleButton,
-									Size:    components.CompactButton,
-									Round:   true,
-									OnClick: func() { detailOpen.Set(!detailOpen.Peek()) },
-								})
+						ui.Show(func() bool { return st.allMuted() }, func() {
+							// Every source is muted or disabled: never unmute on the
+							// user's behalf; reopen the dock where sources are managed.
+							components.Button(st.StageTheme, components.ButtonOptions{
+								Label:   "管理来源",
+								Kind:    components.PrimaryButton,
+								Size:    components.CompactButton,
+								Round:   true,
+								OnClick: func() { st.setDock(true, true) },
 							})
 						}, func() {
-							components.Button(st.StageTheme, components.ButtonOptions{
-								Label: "取消连接",
-								Text: func() string {
-									if len(st.Workspace.Get().Casters) <= 1 {
-										return "取消"
-									}
-									return "管理来源"
-								},
-								Kind:  components.SubtleButton,
-								Size:  components.CompactButton,
-								Round: true,
-								OnClick: func() {
-									ws := st.Workspace.Peek()
-									if len(ws.Casters) == 1 {
-										if err := st.removeCaster(ws.Casters[0].ID); err != nil {
-											saveError(c, err)
+							ui.Show(func() bool { return phase.Get() == phaseStandby }, func() {
+								if st.Refresh != nil {
+									components.Button(st.StageTheme, components.ButtonOptions{
+										Label:   "重试",
+										Tooltip: "重新连接当前直播间",
+										Kind:    components.FilledButton,
+										Size:    components.CompactButton,
+										Round:   true,
+										OnClick: func() { st.Refresh() },
+									})
+								}
+								ui.Show(func() bool {
+									return !st.diagnostics.Get() && rawError.Get() != "" && rawError.Get() != st.Problem.Get()
+								}, func() {
+									components.Button(st.StageTheme, components.ButtonOptions{
+										Label: "连接详情",
+										Text: func() string {
+											if detailOpen.Get() {
+												return "收起详情"
+											}
+											return "查看详情"
+										},
+										Kind:    components.SubtleButton,
+										Size:    components.CompactButton,
+										Round:   true,
+										OnClick: func() { detailOpen.Set(!detailOpen.Peek()) },
+									})
+								})
+							}, func() {
+								components.Button(st.StageTheme, components.ButtonOptions{
+									Label: "取消连接",
+									Text: func() string {
+										if len(st.Workspace.Get().Casters) <= 1 {
+											return "取消"
 										}
-										return
-									}
-									st.InspectorOpen.Set(true)
-								},
+										return "管理来源"
+									},
+									Kind:  components.SubtleButton,
+									Size:  components.CompactButton,
+									Round: true,
+									OnClick: func() {
+										ws := st.Workspace.Peek()
+										if len(ws.Casters) == 1 {
+											if err := st.removeCaster(ws.Casters[0].ID); err != nil {
+												saveError(c, err)
+											}
+											return
+										}
+										st.setDock(true, true)
+									},
+								})
 							})
 						})
 					})

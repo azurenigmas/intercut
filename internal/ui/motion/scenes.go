@@ -26,6 +26,14 @@ func IntroWhen(ready, gpuReady func() bool) (ink, fields *ui.Memo[float32]) {
 	warmFrames := 0
 	gpuWaitFrames := 0
 	gpuSettled := false
+	// Home waits briefly for GPU acceleration to settle; the guide preview
+	// has no such gate and starts immediately.
+	gpuFallbackFrames := 4
+	if ready == nil {
+		gpuFallbackFrames = 0
+	}
+	// One settle frame keeps the pen-down stroke smooth without delaying it.
+	warmUntil := 1
 	running := false
 	start := func() {
 		if running || elapsed >= t.Duration() {
@@ -42,13 +50,13 @@ func IntroWhen(ready, gpuReady func() bool) (ink, fields *ui.Memo[float32]) {
 					if ui.Untrack(gpuReady) {
 						gpuSettled = true
 						warmFrames = 0
-					} else if gpuWaitFrames < 15 {
+					} else if gpuWaitFrames < gpuFallbackFrames {
 						gpuWaitFrames++
 						return true
 					}
 				}
-				// Let the initial window layout and GPU surface settle before pen-down.
-				if warmFrames < 3 {
+				// Let the initial window layout settle before pen-down.
+				if warmFrames < warmUntil {
 					warmFrames++
 					return true
 				}

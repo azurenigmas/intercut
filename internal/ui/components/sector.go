@@ -118,18 +118,16 @@ func (side Sector) paint(p *ui.Painter, r ui.Rect, pal theme.Palette, ink s.Colo
 
 // SectorScene lets the three buttons follow the same navigation playhead.
 type SectorScene struct {
-	accent                     *ui.AnimatedColor
-	moving                     *ui.Memo[bool]
-	opacity                    *ui.Memo[float32]
-	Home                       func() bool
-	Expand, Reveal, Visibility func() float32
+	accent             *ui.AnimatedColor
+	moving             *ui.Memo[bool]
+	Home               func() bool
+	Expand, Visibility func() float32
 }
 
-func NewSectorScene(st *theme.Store, home func() bool, expand, reveal, visibility func() float32) SectorScene {
-	return SectorScene{Home: home, Expand: expand, Reveal: reveal, Visibility: visibility,
-		accent:  ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Accent.Foreground }, motion.GlideColor(motion.Theme)),
-		moving:  ui.NewMemo(func() bool { return expand() > 0 }),
-		opacity: ui.NewMemo(func() float32 { return visibility() * max(.01, reveal()) }),
+func NewSectorScene(st *theme.Store, home func() bool, expand, visibility func() float32) SectorScene {
+	return SectorScene{Home: home, Expand: expand, Visibility: visibility,
+		accent: ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Accent.Foreground }, motion.GlideColor(motion.Theme)),
+		moving: ui.NewMemo(func() bool { return expand() > 0 }),
 	}
 }
 
@@ -138,7 +136,8 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 	hover, focus := ui.NewSignal(false), ui.NewSignal(false)
 	intensity := motion.Highlight(func() bool { return scene.Home() && (hover.Get() || focus.Get()) })
 	accent := scene.accent
-	button := ui.ButtonBase().Label(label).Tooltip(label).Disabled(func() bool { return !scene.Home() || scene.Reveal() <= 0 }).DimDisabled(false).
+	// The three sectors are visible and clickable from the very first frame.
+	button := ui.ButtonBase().Label(label).Tooltip(label).Disabled(func() bool { return !scene.Home() }).DimDisabled(false).
 		OnHover(hover.Set).OnFocus(focus.Set).OnClick(open).
 		HitTest(func(x, y float32, r ui.Rect) bool {
 			return ui.Untrack(scene.Home) && sectorAt(x-r.X-r.W/2, y-r.Y-r.H/2) == side
@@ -151,7 +150,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 				if active() && scene.moving.Get() {
 					return 1
 				}
-				return scene.opacity.Get()
+				return scene.Visibility()
 			})).Draw(func(p *ui.Painter, r ui.Rect) {
 			if r.Empty() {
 				return
@@ -174,7 +173,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 			lines.Repaint()
 		})
 		art := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Right(0),
-			ui.LiveOpacity(scene.opacity.Get),
+			ui.LiveOpacity(scene.Visibility),
 			ui.LivePose(func() s.Transform {
 				if c.Preferences().ReduceMotion {
 					return s.Transform{}

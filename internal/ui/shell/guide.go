@@ -84,6 +84,7 @@ type guideTrial struct {
 func newTrial(st *State) *guideTrial {
 	d := NewState(st.Theme.Settings.Peek(), config.Default())
 	d.Theme, d.StageTheme = st.Theme, st.StageTheme
+	d.muteSfx = true
 	roster, _ := bundledRoster()
 	d.SetRoster(roster)
 	t := &guideTrial{demo: d, first: st.guide.Peek(), selected: ui.NewSignalFunc([]string(nil), nil)}
@@ -292,7 +293,7 @@ func guideView(st *State) {
 													line(func() {
 														sourceAvatar(t.demo, t.demo.preset(r), trialAvatar(r.ID))
 														components.Label(t.demo.Theme, r.Name, theme.TextSmall, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-														preferenceSelector(t.demo.Theme, r.Name, pref.Get, func(p config.Preference) error { pref.Set(p); return nil }).Style(s.Width(s.Percent(54)))
+														preferenceSelector(t.demo.Theme, r.Name, pref.Get, func(p config.Preference) error { pref.Set(p); return nil })
 													})
 												}
 											})

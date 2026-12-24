@@ -47,60 +47,64 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 		return dockOnStage.Peek()
 	}, func(open, _ bool) { dockOnStage.Set(open) })
 
-	stageAperture(st, viewport, nav.stage, func() {
-		liveStage := func() bool { return st.FullScreen.Get() || st.phase() == phaseLive }
-		ui.Row().PassThrough(true).Style(fullArea, s.Background(func() s.Color {
-			if liveStage() {
-				return st.StageTheme.Palette.Get().Stage.Canvas
-			}
-			return s.Transparent
-		})).Children(func() {
-			ui.Box().Label("节目画面").PassThrough(func() bool { return !ready() }).Style(s.Dynamic(func() s.Attr {
-				if st.FullScreen.Get() && !st.fullExitShown.Get() {
-					return s.Cursor(s.CursorNone)
+	// Build the stage subtree only once the stage is entering or shown, so the
+	// Home first frame does not pay for hidden stage, dock and camera layout.
+	ui.Show(func() bool { return nav.stage.Get() > 0 || st.Page.Get() == Stage }, func() {
+		stageAperture(st, viewport, nav.stage, func() {
+			liveStage := func() bool { return st.FullScreen.Get() || st.phase() == phaseLive }
+			ui.Row().PassThrough(true).Style(fullArea, s.Background(func() s.Color {
+				if liveStage() {
+					return st.StageTheme.Palette.Get().Stage.Canvas
 				}
-				return s.Cursor(s.CursorDefault)
-			})).OnPointer(func(e ui.PointerEvent) {
-				if e.Button == 0 && e.Kind == ui.PointerPress && e.Clicks == 2 && st.Page.Peek() == Stage {
-					st.fullscreen(!st.FullScreen.Peek())
-				}
-			}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Show(liveStage, func() {
-					ui.Image(st.bitmap).Fit(ui.Contain).PassThrough(true).Style(
-						s.Width(s.Fill), s.Height(s.Fill),
-						ui.Animate(motion.Fade), s.Enter(s.Opacity(0)),
-					)
-					cameraLayer(st)
-				}, func() {
-					ui.Show(func() bool { return nav.stage.Get() > 0 }, func() {
-						ui.Box().PassThrough(true).Style(
-							fullArea, s.Align(s.Center), s.Justify(s.Center),
-							ui.LivePose(func() s.Transform {
-								if c.Preferences().ReduceMotion {
-									return s.Transform{}
-								}
-								t := nav.stage.Get()
-								return s.Transform{
-									Scale: 0.96 + 0.04*t,
-									Y:     8 * (1 - t),
-								}
-							}),
-						).Children(func() { standbyMonitor(ctx, st, dockOnStage.Get) })
+				return s.Transparent
+			})).Children(func() {
+				ui.Box().Label("节目画面").PassThrough(func() bool { return !ready() }).Style(s.Dynamic(func() s.Attr {
+					if st.FullScreen.Get() && !st.fullExitShown.Get() {
+						return s.Cursor(s.CursorNone)
+					}
+					return s.Cursor(s.CursorDefault)
+				})).OnPointer(func(e ui.PointerEvent) {
+					if e.Button == 0 && e.Kind == ui.PointerPress && e.Clicks == 2 && st.Page.Peek() == Stage {
+						st.fullscreen(!st.FullScreen.Peek())
+					}
+				}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Show(liveStage, func() {
+						ui.Image(st.bitmap).Fit(ui.Contain).PassThrough(true).Style(
+							s.Width(s.Fill), s.Height(s.Fill),
+							ui.Animate(motion.Fade), s.Enter(s.Opacity(0)),
+						)
+						cameraLayer(st)
+					}, func() {
+						ui.Show(func() bool { return nav.stage.Get() > 0 }, func() {
+							ui.Box().PassThrough(true).Style(
+								fullArea, s.Align(s.Center), s.Justify(s.Center),
+								ui.LivePose(func() s.Transform {
+									if c.Preferences().ReduceMotion {
+										return s.Transform{}
+									}
+									t := nav.stage.Get()
+									return s.Transform{
+										Scale: 0.96 + 0.04*t,
+										Y:     8 * (1 - t),
+									}
+								}),
+							).Children(func() { standbyMonitor(ctx, st, dockOnStage.Get) })
+						})
 					})
+					ui.Show(func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= .9 && !st.FullScreen.Get() }, func() { stageView(st, ready) })
+					ui.Show(func() bool { return st.FullScreen.Get() && st.fullExitShown.Get() }, func() { fullscreenExitControl(st) })
 				})
-				ui.Show(func() bool { return st.Page.Get() == Stage && nav.stage.Get() >= .9 && !st.FullScreen.Get() }, func() { stageView(st, ready) })
-				ui.Show(func() bool { return st.FullScreen.Get() && st.fullExitShown.Get() }, func() { fullscreenExitControl(st) })
+				// MyGo Gallery panel pattern: freeze spacer width while exiting Stage
+				// so leaving with an open dock never triggers per-frame flexbox relayout.
+				ui.Box().PassThrough(true).Hidden(st.FullScreen.Get).Style(s.NoShrink(true), ui.Animate(motion.Drawer), s.Width(func() s.Length {
+					if dockOnStage.Get() {
+						return s.Px(dockWidth(st) + 2*theme.Space16)
+					}
+					return s.Px(0)
+				}))
 			})
-			// MyGo Gallery panel pattern: freeze spacer width while exiting Stage
-			// so leaving with an open dock never triggers per-frame flexbox relayout.
-			ui.Box().PassThrough(true).Hidden(st.FullScreen.Get).Style(s.NoShrink(true), ui.Animate(motion.Drawer), s.Width(func() s.Length {
-				if dockOnStage.Get() {
-					return s.Px(dockWidth(st) + 2*theme.Space16)
-				}
-				return s.Px(0)
-			}))
+			ui.Show(func() bool { return ready() && visibleControls(st) }, func() { directorDock(ctx, st) })
 		})
-		ui.Show(func() bool { return ready() && visibleControls(st) }, func() { directorDock(ctx, st) })
 	})
 }
 
@@ -134,8 +138,9 @@ func sceneBackdrop(st *State, dragTint bool) {
 }
 
 func stageView(st *State, ready func() bool) {
+	c := ui.Current()
 	ui.Shortcut(0, ui.KeySpace, func() {
-		if st.Page.Peek() == Stage && !st.FullScreen.Peek() && !st.InspectorOpen.Peek() && ui.Untrack(st.phase) == phaseLive {
+		if st.stageShortcutAllowed(c) && !st.FullScreen.Peek() && !st.InspectorOpen.Peek() && ui.Untrack(st.phase) == phaseLive {
 			st.PreviewLive.Update(func(on bool) bool { return !on })
 		}
 	})
@@ -374,7 +379,7 @@ func delaySelector(st *State, store *theme.Store) {
 		items = append(items, components.SegmentItem{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i]})
 	}
 	components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true)
+	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true, st.sfxTick)
 	components.Label(store, func() string { return delayNotes[st.DelayIndex.Get()] }, theme.TextSmall, true)
 }
 
@@ -396,7 +401,7 @@ func stageDelaySelector(st *State, store *theme.Store) {
 			}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 		})
 	})
-	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true)
+	components.Segmented(store, st.DelayIndex, "播放延迟档位", items, true, st.sfxTick)
 }
 
 func appliedSeconds(st *State) int {
@@ -526,7 +531,7 @@ func playbackDock(st *State) {
 					}
 					return icons.Volume2.SVG()
 				},
-				OnClick: func() { st.Muted.Set(!st.Muted.Peek()) },
+				OnClick: func() { st.Muted.Set(!st.Muted.Peek()); st.sfxTick() },
 			}).Tooltip(func() string {
 				if st.SilentMode {
 					return "静音预览已由启动参数强制开启"
@@ -595,7 +600,7 @@ func playbackDock(st *State) {
 				return "清晰度 · " + qualityTierName(st.Workspace.Get().Settings.Quality)
 			})
 		}, func() {
-			button(components.IconButtonOptions{Label: "画中画", Tooltip: "画中画", Icon: icons.PictureInPicture, Disabled: disabled, Selected: func() bool { return !disabled() && st.VisualMode.Get() == 1 }, OnClick: func() { st.VisualMode.Set(1 - st.VisualMode.Peek()) }})
+			button(components.IconButtonOptions{Label: "画中画", Tooltip: "画中画", Icon: icons.PictureInPicture, Disabled: disabled, Selected: func() bool { return !disabled() && st.VisualMode.Get() == 1 }, OnClick: func() { st.VisualMode.Set(1 - st.VisualMode.Peek()); st.sfxTick() }})
 			ui.Show(func() bool {
 				return st.diagnostics.Get() && !compact() && !disabled() && st.PreviewLive.Get() && st.Monitor.Get().MeterReady
 			}, func() { loudnessMeter(st) })
@@ -627,7 +632,7 @@ func playbackDock(st *State) {
 			ui.Show(compact, func() {
 				components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
 				for i, n := range DelayOptions {
-					components.Button(store, components.ButtonOptions{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i], Selected: func() bool { return st.DelayIndex.Get() == i }, OnClick: func() { st.DelayIndex.Set(i); st.DelayOpen.Set(false) }}).Style(s.Width(s.Fill))
+					components.Button(store, components.ButtonOptions{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i], Selected: func() bool { return st.DelayIndex.Get() == i }, OnClick: func() { st.DelayIndex.Set(i); st.DelayOpen.Set(false); st.sfxTick() }}).Style(s.Width(s.Fill))
 				}
 			}, func() { stageDelaySelector(st, store) })
 		}, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10, EdgeMargin: 12})
@@ -700,11 +705,9 @@ func qualityPopoverContent(st *State, store *theme.Store) {
 							return strconv.Itoa(min(f.Width, f.Height)) + "p"
 						}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 					})
-					qualitySelectorNamed(store, "清晰度 "+initial.Name, "跟随", func() string { return caster().Quality }, func(q string) {
-						if err := st.changeCaster(initial.ID, func(c *config.Caster) { c.Quality = q }); err != nil {
-							saveError(ui.Current(), err)
-						}
-					})
+					qualitySelectorNamed(store, "清晰度 "+initial.Name, "跟随", func() string { return caster().Quality }, func(q string) error {
+						return st.changeCaster(initial.ID, func(c *config.Caster) { c.Quality = q })
+					}, st.sfxTick)
 				})
 			})
 		})

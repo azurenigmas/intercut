@@ -88,7 +88,7 @@ func GlassPanel(el ui.Element, st *theme.Store, clarity float32) ui.Element {
 			tint:     base.Alpha(theme.StageGlassTint),
 			fallback: base,
 			rim:      rim,
-			clarity:  0,
+			clarity:  clampClarity(clarity),
 		}
 	}).Style(s.Dynamic(func() s.Attr {
 		p := st.Palette.Get()
@@ -129,6 +129,7 @@ func GlassControl(el ui.Element, st *theme.Store, tint func(theme.Palette) s.Col
 			tint:        t,
 			fallback:    base,
 			rim:         rim,
+			clarity:     clampClarity(0.12),
 			interactive: true,
 		}
 	}).Style(s.Dynamic(func() s.Attr {
@@ -155,11 +156,25 @@ func GlassGroup(st *theme.Store, radius, merge float32) *glass.GroupElement {
 		base = s.Palette.Surface
 	}
 	return glass.NewGroup(glass.Group{
-		Style:  glass.Regular,
-		Tint:   base.Alpha(theme.StageControlTint),
-		Radius: radius,
-		Merge:  merge,
+		Style:   glass.Regular,
+		Tint:    base.Alpha(theme.StageControlTint),
+		Clarity: clampClarity(0.12),
+		Radius:  radius,
+		Merge:   merge,
 	})
+}
+
+// clampClarity keeps the glass clarity parameter within MyGo's 0..1 range;
+// the opaque fallback used for Reduce Transparency, high contrast and CPU
+// test rendering does not depend on it.
+func clampClarity(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // ScrollFadeEdge paints a pass-through macOS-style scroll edge mask at the top
@@ -203,7 +218,7 @@ func DockHandle(st *theme.Store, tr *ui.Transition, scale *ui.Animated, open fun
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			return s.Of(
-				s.Width(m.AnchorSize), s.MinHeight(m.HeaderHeight), s.Radius(m.PillRadius), s.Y(-m.HeaderHeight/2),
+				s.Width(m.AnchorSize), s.MinHeight(m.HeaderHeight), s.Radius(theme.Pill(m.HeaderHeight)), s.Y(-m.HeaderHeight/2),
 				s.Hover(s.BorderColor(p.Stage.Focus), s.TextColor(p.Stage.Text)),
 			)
 		}))

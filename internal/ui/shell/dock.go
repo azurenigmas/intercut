@@ -45,9 +45,7 @@ func directorDock(ctx context.Context, st *State) {
 			cancelPulse = c.After(motion.Panel, func() { pulse.Set(1.10) })
 		})
 		components.DockHandle(st.StageTheme, motion.Control, pulse, func() {
-			st.InspectorOpen.Set(true)
-			st.DelayOpen.Set(false)
-			st.QualityOpen.Set(false)
+			st.setDock(true, true)
 		}).Children(func() {
 			ui.Icon(icons.PanelRight.SVG()).Style(s.Dynamic(func() s.Attr { sz := st.StageTheme.Controls.Get().InlineIcon; return s.Of(s.Width(sz), s.Height(sz)) }))
 			ui.For(func() []string {
@@ -98,6 +96,11 @@ func directorDock(ctx context.Context, st *State) {
 			// Three flat peer views: 0 = 我的主播, 1 = 在线主播, 2 = 主播组.
 			view := ui.NewSignal(0)
 			linkOpen := ui.NewSignal(false)
+			ui.Watch(view.Get, func(next, prev int) {
+				if next != prev {
+					linkOpen.Set(false)
+				}
+			})
 			ui.Watch(st.nonMatchOnly, func(locked, _ bool) {
 				if locked {
 					linkOpen.Set(false)
@@ -166,7 +169,7 @@ func directorDock(ctx context.Context, st *State) {
 					Icon:    icons.ChevronRight,
 					Size:    components.CompactButton,
 					Round:   true,
-					OnClick: func() { st.InspectorOpen.Set(false) },
+					OnClick: func() { st.setDock(false, true) },
 				})
 			})
 
@@ -205,25 +208,22 @@ func directorDock(ctx context.Context, st *State) {
 					{Label: "我的主播"},
 					{Label: "在线主播"},
 					{Label: "主播组"},
-				}, []func() string{myLiveCount, allLiveCount, nil})
+				}, []func() string{myLiveCount, allLiveCount, nil}, st.sfxTick)
 			})
 
 			// Collapsible inline link-input tray toggled by header '+'
 			ui.Show(linkOpen.Get, func() {
-				var focusLink func()
 				ui.Column().Style(
 					s.Width(s.Fill), s.NoShrink(true),
-					s.Padding(0, theme.Space12, theme.Space10, theme.Space12),
+					s.Dynamic(func() s.Attr {
+						m := st.StageTheme.Controls.Get()
+						return s.Of(s.Padding(0, m.Space(theme.Space12), m.Space(theme.Space10), m.Space(theme.Space12)))
+					}),
 					ui.Animate(motion.Fade),
 					s.Enter(s.Opacity(0), s.Y(-theme.Space04)),
 					s.Exit(s.Opacity(0)),
 				).Children(func() {
-					directLinkBarWithDone(ctx, st, func(f func()) {
-						focusLink = f
-						if focusLink != nil {
-							focusLink()
-						}
-					}, func(key string) {
+					directLinkBarWithDone(ctx, st, nil, true, func(key string) {
 						if key != "" {
 							linkOpen.Set(false)
 							if view.Peek() == 2 {
@@ -568,7 +568,7 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 										return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.StageTheme.Palette.Get().Accent.Foreground))
 									}))
 								}, func() {
-									components.LiveDot(st.StageTheme, func() bool { return true }, nil)
+									components.StaticDot(st.StageTheme, nil)
 								})
 							})
 						}).Style(s.Opacity(func() float32 {
@@ -587,14 +587,7 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 					return len(liveKeys()) == 0 || page.offlineOpen.Get()
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space02), s.Padding(theme.Space04, 0, 0, 0)).Children(func() {
-					components.ActionRow(st.StageTheme, components.ActionRowOptions{
-						Label: "未开播主播",
-						OnClick: func() {
-							if len(liveKeys()) > 0 {
-								page.offlineOpen.Set(!page.offlineOpen.Peek())
-							}
-						},
-					}, func() {
+					offlineHeader := func() {
 						ui.Show(func() bool { return len(liveKeys()) > 0 }, func() {
 							ui.Icon(func() *ui.SVG {
 								if expanded() {
@@ -610,7 +603,20 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 							return fmt.Sprintf("未开播 · %d", len(offlineKeys()))
 						}, theme.TextCaption, true).Style(s.FontFeatures("tnum"))
 						spacer()
-					}).Style(s.Padding(theme.Space04, theme.Space06))
+					}
+					// When nothing is live the list is always expanded: render a
+					// static header instead of a row that looks clickable but does nothing.
+					ui.Show(func() bool { return len(liveKeys()) > 0 }, func() {
+						components.ActionRow(st.StageTheme, components.ActionRowOptions{
+							Label:   "未开播主播",
+							OnClick: func() { page.offlineOpen.Set(!page.offlineOpen.Peek()) },
+						}, offlineHeader).Style(s.Padding(theme.Space04, theme.Space06))
+					}, func() {
+						ui.Row().Label("未开播主播").Style(s.Width(s.Fill), s.Align(s.Center), s.Dynamic(func() s.Attr {
+							m := st.StageTheme.Controls.Get()
+							return s.Of(s.Gap(m.Space(theme.Space10)), s.Padding(m.Space(theme.Space04), m.Space(theme.Space10)))
+						})).Children(offlineHeader)
+					})
 
 					ui.Show(expanded, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space02)).Children(func() {
@@ -868,7 +874,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 		ui.Show(func() bool { return editing() && st.participates(caster()) }, func() {
 			preferenceSelector(st.StageTheme, initial.Name, func() config.Preference { return caster().Preference }, func(p config.Preference) error {
 				return st.changeCaster(initial.ID, func(c *config.Caster) { c.Preference = p })
-			}).Style(ui.Animate(motion.Control), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+			}, st.sfxTick).Style(s.Width(s.Fill), ui.Animate(motion.Control), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
 		})
 		ui.Show(st.diagnostics.Get, func() {
 			line(func() {
@@ -987,7 +993,7 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 							online, checking := presence.groupMembers(st.Workspace.Get(), id)
 							return !checking && len(online) > 0
 						}, func() {
-							components.LiveDot(st.StageTheme, func() bool { return true }, nil)
+							components.StaticDot(st.StageTheme, nil)
 						})
 						components.Label(st.StageTheme, func() string {
 							online, checking := presence.groupMembers(st.Workspace.Get(), id)
@@ -1135,7 +1141,7 @@ func sourceAvatar(st *State, e Preset, id any) {
 }
 
 func directLinkBar(ctx context.Context, st *State, bindFocus func(func())) {
-	directLinkBarWithDone(ctx, st, bindFocus, nil)
+	directLinkBarWithDone(ctx, st, bindFocus, false, nil)
 }
 
 // The display initial never changes the room's director role.
@@ -1158,7 +1164,7 @@ func avatarGlyph(name string, official bool) string {
 	return "?"
 }
 
-func directLinkBarWithDone(ctx context.Context, st *State, bindFocus func(func()), onAdded func(string)) {
+func directLinkBarWithDone(ctx context.Context, st *State, bindFocus func(func()), autoFocus bool, onAdded func(string)) {
 	c := ui.Current()
 	ui.Box().Style(
 		s.Width(s.Fill), s.NoShrink(true),
@@ -1176,8 +1182,9 @@ func directLinkBarWithDone(ctx context.Context, st *State, bindFocus func(func()
 		})
 		components.LinkCapsule(store, components.LinkCapsuleOptions{
 			BindFocus: bindFocus, Value: st.linkInput,
-			Busy:  st.inputBusy.Get,
-			Badge: func() icons.Name { return platformIcon(kind.Get()) },
+			AutoFocus: autoFocus,
+			Busy:      st.inputBusy.Get,
+			Badge:     func() icons.Name { return platformIcon(kind.Get()) },
 			BadgeLabel: func() string {
 				if kind.Get() == "" {
 					return "直播间链接"

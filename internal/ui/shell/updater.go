@@ -440,10 +440,15 @@ func updateSection(ctx context.Context, st *State) {
 						}
 						return "查看详情"
 					},
-					TrailingIcon: icons.ChevronDown,
-					Kind:         components.SubtleButton,
-					Size:         components.CompactButton,
-					OnClick:      func() { errorOpen.Set(!errorOpen.Peek()) },
+					TrailingIconFunc: func() icons.Name {
+						if errorOpen.Get() {
+							return icons.ChevronUp
+						}
+						return icons.ChevronDown
+					},
+					Kind:    components.SubtleButton,
+					Size:    components.CompactButton,
+					OnClick: func() { errorOpen.Set(!errorOpen.Peek()) },
 				})
 				ui.Show(errorOpen.Get, func() {
 					components.Button(st.Theme, components.ButtonOptions{

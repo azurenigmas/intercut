@@ -66,7 +66,11 @@ var DefaultLayout = LayoutMetrics{
 	PiPMaxWidth:        208,
 }
 
-// ControlMetrics defines control sizing, icon proportions, and corner radii.
+// ControlMetrics defines control sizing, icon proportions, spacing scale and
+// corner radii. Radii form a layered scale: pill/circle controls use half
+// their height, ordinary buttons and segmented tracks use a modest radius
+// (12 DIP at the reference size) that scales with height, and nested shapes
+// stay concentric with their container.
 type ControlMetrics struct {
 	Height            float32
 	InlineHeight      float32
@@ -85,6 +89,9 @@ type ControlMetrics struct {
 	RowHeight         float32
 	PanelRadius       float32
 	DockRadius        float32
+	// Scale is the typography ratio (fontSize / DefaultUIFontSize) used to
+	// scale padding, gaps and nested radii. Zero is treated as 1.
+	Scale float32
 }
 
 // DefaultControls is the reference control geometry at DefaultUIFontSize.
@@ -99,20 +106,23 @@ var DefaultControls = ControlMetrics{
 	Icon:              16,
 	RowIcon:           15,
 	InlineIcon:        13,
-	Radius:            10,
-	InnerRadius:       7,
-	PillRadius:        18,
+	Radius:            12,
+	InnerRadius:       9,
+	PillRadius:        16,
 	BadgeHeight:       20,
 	RowHeight:         40,
 	PanelRadius:       18,
-	DockRadius:        20,
+	DockRadius:        21,
+	Scale:             1,
 }
 
 // Scaled returns ControlMetrics proportionally scaled to fontSize.
 func (m ControlMetrics) Scaled(fontSize float32) ControlMetrics {
 	k := scaleFactor(fontSize)
+	height := m.Height * k
+	radius := m.Radius * k
 	return ControlMetrics{
-		Height:            m.Height * k,
+		Height:            height,
 		InlineHeight:      m.InlineHeight * k,
 		HeaderHeight:      m.HeaderHeight * k,
 		SheetHeaderHeight: m.SheetHeaderHeight * k,
@@ -122,14 +132,56 @@ func (m ControlMetrics) Scaled(fontSize float32) ControlMetrics {
 		Icon:              m.Icon * k,
 		RowIcon:           m.RowIcon * k,
 		InlineIcon:        m.InlineIcon * k,
-		Radius:            m.Radius * k,
-		InnerRadius:       m.InnerRadius * k,
-		PillRadius:        m.PillRadius * k,
+		Radius:            radius,
+		InnerRadius:       max(4*k, radius-(Space02+Rim)*k),
+		PillRadius:        height / 2,
 		BadgeHeight:       m.BadgeHeight * k,
 		RowHeight:         m.RowHeight * k,
 		PanelRadius:       m.PanelRadius * k,
-		DockRadius:        m.DockRadius * k,
+		DockRadius:        height/2 + (Space04+Rim)*k,
+		Scale:             k,
 	}
+}
+
+// Space scales a spacing token by the same ratio as typography and controls.
+func (m ControlMetrics) Space(v float32) float32 {
+	if m.Scale <= 0 {
+		return v
+	}
+	return v * m.Scale
+}
+
+// ButtonRadius returns the layered corner radius for a button or segmented
+// track of the given height. At the reference size a 32 DIP control gets
+// 12 DIP and a 26 DIP compact control gets 9.75 DIP; full rounds use Pill.
+func (m ControlMetrics) ButtonRadius(height float32) float32 {
+	base := m.Height
+	radius := m.Radius
+	if base <= 0 {
+		base = DefaultControls.Height
+		radius = DefaultControls.Radius
+	}
+	r := height * radius / base
+	if minR := 6 * max(m.Scale, .5); r < minR {
+		r = minR
+	}
+	if half := height / 2; r > half {
+		r = half
+	}
+	return r
+}
+
+// Pill returns a full capsule radius for the given height.
+func Pill(height float32) float32 { return height / 2 }
+
+// Concentric returns the inner radius that stays concentric inside outer
+// after padding: max(4 DIP, outer - padding), scaled with the UI.
+func (m ControlMetrics) Concentric(outer, padding float32) float32 {
+	floor := float32(4)
+	if m.Scale > 0 {
+		floor = 4 * m.Scale
+	}
+	return max(floor, outer-padding)
 }
 
 // TextSize names the disciplined chrome typography hierarchy.

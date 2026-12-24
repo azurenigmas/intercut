@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"errors"
+
 	"github.com/azurenigmas/intercut/internal/platform"
 	"github.com/azurenigmas/intercut/internal/ui/components"
 	"github.com/azurenigmas/intercut/internal/ui/motion"
@@ -8,6 +10,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// ErrLoginWindowOpen tells the account row that the platform login window is
+// already open and was brought to the front; it is not a failure.
+var ErrLoginWindowOpen = errors.New("登录窗口已打开")
 
 type AccountAction int
 
@@ -77,6 +83,10 @@ func accountRow(st *State, k platform.Kind) {
 		st.Accounts.Run(k, a, func(ok bool, err error) {
 			busy.Set(false)
 			if err != nil {
+				if errors.Is(err, ErrLoginWindowOpen) {
+					status.Set("等待网页登录")
+					return
+				}
 				status.Set("操作失败，请重试")
 				return
 			}
@@ -114,7 +124,7 @@ func accountRow(st *State, k platform.Kind) {
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 		ui.Image(platformIcon(k).SVG()).Style(s.Width(24), s.Height(24))
-		ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			components.Label(st.Theme, name, theme.TextLabel, false)
 			components.Label(st.Theme, status.Get, theme.TextCaption, true).ContentTransition(motion.TextMorph)
 		})

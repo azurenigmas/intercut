@@ -398,12 +398,12 @@ func standbyCarousel(ctx context.Context, st *State, dockOpen func() bool, paste
 	armRotate(ui.Untrack(canRotate))
 
 	ui.Shortcut(0, ui.KeyLeft, func() {
-		if st.Page.Peek() == Stage && ui.Untrack(st.stageIdle) && !st.InspectorOpen.Peek() && st.guide.Peek() < 0 {
+		if st.stageShortcutAllowed(c) && ui.Untrack(st.stageIdle) && !st.InspectorOpen.Peek() {
 			stepSlide(-1)
 		}
 	})
 	ui.Shortcut(0, ui.KeyRight, func() {
-		if st.Page.Peek() == Stage && ui.Untrack(st.stageIdle) && !st.InspectorOpen.Peek() && st.guide.Peek() < 0 {
+		if st.stageShortcutAllowed(c) && ui.Untrack(st.stageIdle) && !st.InspectorOpen.Peek() {
 			stepSlide(1)
 		}
 	})

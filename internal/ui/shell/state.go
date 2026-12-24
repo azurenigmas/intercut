@@ -5,11 +5,13 @@ import (
 	"image"
 	"maps"
 	"slices"
+	"sync/atomic"
 
 	"github.com/azurenigmas/intercut/internal/config"
 	"github.com/azurenigmas/intercut/internal/content"
 	"github.com/azurenigmas/intercut/internal/live"
 	"github.com/azurenigmas/intercut/internal/platform"
+	"github.com/azurenigmas/intercut/internal/ui/sfx"
 	"github.com/azurenigmas/intercut/internal/ui/theme"
 	"github.com/egoist/mygo/ui"
 )
@@ -71,6 +73,14 @@ type State struct {
 	ClipboardWatch *ui.Signal[bool]
 	AutoDock       *ui.Signal[bool]
 	CutFlash       *ui.Signal[bool]
+	SoundFX        *ui.Signal[bool]
+	Sfx            *sfx.Controller
+	muteSfx        bool
+	importGen      uint64
+	importCancel   context.CancelFunc
+	presence       *presenceHub
+	stageOn        atomic.Bool
+	diagOn         atomic.Bool
 	Monitor        *ui.Signal[live.ProgramMonitor]
 	dragOver       *ui.Signal[bool]
 	dropColor      *ui.Signal[string]
@@ -92,6 +102,7 @@ type State struct {
 	Refresh       func()
 	Apply         func(config.Workspace)
 	Playback      func(on, muted bool)
+	ImportInputs  func(context.Context, string) []platform.Input
 	ScanClipboard func()
 	DragPoint     func() ui.Point
 	sortOrder     *ui.Signal[[]string]
@@ -162,6 +173,7 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 		ClipboardWatch: ui.NewSignal(prefs == nil || !prefs.ClipboardOff),
 		AutoDock:       ui.NewSignal(prefs == nil || !prefs.HideDock),
 		CutFlash:       ui.NewSignal(!workspace.Settings.HideCutFlash),
+		SoundFX:        ui.NewSignal(prefs == nil || !prefs.SoundOff),
 		Monitor:        ui.NewSignalFunc(live.ProgramMonitor{}, sameMonitor),
 		dragOver:       ui.NewSignal(false),
 		dropColor:      ui.NewSignal(""),
@@ -185,6 +197,12 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 		linkInput:      ui.NewSignal(""),
 		dismissed:      make(map[string]bool),
 	}
+	st.presence = newPresenceHub()
+	st.diagOn.Store(st.diagnostics.Peek())
+	st.Sfx = sfx.New(sfx.Gate{
+		Enabled: func() bool { return st.SoundFX.Peek() },
+		Muted:   st.soundBlocked,
+	})
 	// Session.Status reports actual readers, not all configured rooms.
 	// An isolated non-match reader is the current direct feed. A non-match
 	// background reader in a healthy pool must never lock the whole dock.
@@ -282,6 +300,9 @@ func (st *State) openPreferences(tab int) {
 }
 
 func (st *State) setPage(page Page) {
+	if page != st.Page.Peek() {
+		st.cancelImports()
+	}
 	if page != About {
 		st.versionOpen.Set(false)
 	}
@@ -301,6 +322,7 @@ func (st *State) setPage(page Page) {
 		st.importFlight.Set("")
 	}
 	st.Page.Set(page)
+	st.stageOn.Store(page == Stage)
 	if (page == Stage || page == Preferences) && st.ScanClipboard != nil && st.ClipboardWatch.Peek() {
 		st.ScanClipboard()
 	}
@@ -371,4 +393,71 @@ func (st *State) Present(p live.Presentation) {
 	}
 	st.camera.Set(cv)
 	st.cameraView.Repaint()
+}
+
+// soundBlocked reports every condition that keeps interface cues silent:
+// the -silent flag, the global mute, tests/onboarding demos, and live
+// programme audio playing with sound (so UI cues never mix into the show).
+func (st *State) soundBlocked() bool {
+	if st == nil || st.muteSfx || st.SilentMode {
+		return true
+	}
+	if st.Muted.Peek() {
+		return true
+	}
+	return st.Page.Peek() == Stage && ui.Untrack(st.phase) == phaseLive && st.PreviewLive.Peek()
+}
+
+// Do not route stage shortcuts through a text field or an open overlay.
+func (st *State) stageShortcutAllowed(c *ui.Context) bool {
+	return st.Page.Peek() == Stage && !c.FocusTakesText() && st.guide.Peek() < 0 &&
+		!st.accountsOpen.Peek() && !st.versionOpen.Peek() && !st.DelayOpen.Peek() && !st.QualityOpen.Peek()
+}
+
+func (st *State) sfxTick()    { st.Sfx.Play(sfx.Tick) }
+func (st *State) sfxConfirm() { st.Sfx.Play(sfx.Confirm) }
+func (st *State) sfxFold()    { st.Sfx.Play(sfx.Fold) }
+
+// cancelImports invalidates pending link imports so a late async result can
+// never land after navigation or a newer submission.
+func (st *State) cancelImports() {
+	st.importGen++
+	if st.importCancel != nil {
+		st.importCancel()
+		st.importCancel = nil
+	}
+	st.linkPending = false
+	if st.inputBusy != nil {
+		st.inputBusy.Set(false)
+	}
+}
+
+// allMuted reports a configured stage whose every source is muted or
+// disabled: distinct from an empty roster and from failed connections.
+func (st *State) allMuted() bool {
+	return st != nil && st.Problem.Get() == "" && !st.inputBusy.Get() &&
+		st.sourceCount() == 0 && len(st.Workspace.Get().Casters) > 0
+}
+
+// StageVisible reports from the playback goroutine whether the stage UI is on
+// screen, so telemetry is neither computed nor delivered for hidden pages.
+func (st *State) StageVisible() bool { return st.stageOn.Load() }
+
+// DiagnosticsEnabled mirrors the diagnostics switch for the playback goroutine.
+func (st *State) DiagnosticsEnabled() bool { return st.diagOn.Load() }
+
+// setDock opens or closes the director dock. Explicit user toggles emit the
+// fold cue; navigation-driven closes stay silent.
+func (st *State) setDock(open, user bool) {
+	if st.InspectorOpen.Peek() == open {
+		return
+	}
+	if open {
+		st.DelayOpen.Set(false)
+		st.QualityOpen.Set(false)
+	}
+	st.InspectorOpen.Set(open)
+	if user {
+		st.sfxFold()
+	}
 }

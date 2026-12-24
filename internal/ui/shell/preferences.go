@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"slices"
@@ -73,20 +74,36 @@ func preferences(ctx context.Context, st *State) {
 	playbackPrefs := func() {
 		components.SectionHeader(st.Theme, "播放偏好", "")
 		components.InsetWell(st.Theme, func() {
-			delaySelector(st, st.Theme)
+			ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				return s.Gap(st.Theme.Controls.Get().Space(theme.Space08))
+			})).Children(func() {
+				components.SettingRow(st.Theme, "播放延迟", "", func() {
+					components.Segmented(st.Theme, st.DelayIndex, "播放延迟档位", []components.SegmentItem{
+						{Label: "低延迟 12 秒", Tooltip: delayNotes[0]},
+						{Label: "均衡 30 秒", Tooltip: delayNotes[1]},
+						{Label: "优先整句 60 秒", Tooltip: delayNotes[2]},
+					}, false, st.sfxTick)
+				})
+				components.Label(st.Theme, func() string { return delayNotes[st.DelayIndex.Get()] }, theme.TextSmall, true)
+			})
 			components.HairlineH(st.Theme)
-			components.Label(st.Theme, "画面模式", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-			components.Segmented(st.Theme, st.VisualMode, "画面模式", []components.SegmentItem{{Label: "跟随解说", Icon: icons.Layers}, {Label: "画中画", Icon: icons.PictureInPicture}}, true)
-			components.Label(st.Theme, func() string {
-				if st.VisualMode.Get() == 1 {
-					return "官方画面叠加主播镜头"
-				}
-				return "画面随当前解说切换"
-			}, theme.TextSmall, true)
+			ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				return s.Gap(st.Theme.Controls.Get().Space(theme.Space08))
+			})).Children(func() {
+				components.SettingRow(st.Theme, "画面模式", "", func() {
+					components.Segmented(st.Theme, st.VisualMode, "画面模式", []components.SegmentItem{{Label: "跟随解说", Icon: icons.Layers}, {Label: "画中画", Icon: icons.PictureInPicture}}, false, st.sfxTick)
+				})
+				components.Label(st.Theme, func() string {
+					if st.VisualMode.Get() == 1 {
+						return "官方画面叠加主播镜头"
+					}
+					return "画面随当前解说切换"
+				}, theme.TextSmall, true)
+			})
 		})
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(theme.Space08)).Children(func() {
-		components.Segmented(st.Theme, v.tab, "偏好分类", []components.SegmentItem{{Label: "我的主播"}, {Label: "系统库"}, {Label: "主播组"}, {Label: "播放偏好"}}, true)
+		components.Segmented(st.Theme, v.tab, "偏好分类", []components.SegmentItem{{Label: "我的主播"}, {Label: "系统库"}, {Label: "主播组"}, {Label: "播放偏好"}}, true, st.sfxTick)
 		ui.Show(func() bool { return len(v.selected.Get()) > 0 && v.tab.Get() != 3 }, func() {
 			line(func() {
 				components.IconButton(st.Theme, components.IconButtonOptions{Label: "清空选择", Tooltip: "清空选择", Icon: icons.X, OnClick: func() { v.selected.Set(nil) }})
@@ -139,6 +156,11 @@ func action(err error) bool {
 func line(fn func()) ui.Element {
 	return ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space08)).Children(fn)
 }
+func lineScaled(st *State, fn func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(func() float32 {
+		return st.Theme.Controls.Get().Space(theme.Space08)
+	})).Children(fn)
+}
 func spacer() { ui.Box().Style(s.Grow(1)) }
 func (v *libraryView) library(ctx context.Context) {
 	st := v.st
@@ -160,9 +182,9 @@ func (v *libraryView) library(ctx context.Context) {
 	for _, k := range platforms[1:] {
 		items = append(items, components.SegmentItem{Label: platformName(k), Tooltip: platformName(k), Icon: platformIcon(k), IconOnly: true})
 	}
-	line(func() {
+	lineScaled(st, func() {
 		components.SearchField(st.Theme, query, "搜索主播或房间号")
-		components.CompactSegmented(st.Theme, filter, "平台", items).Style(s.Width(s.Percent(58)))
+		components.CompactSegmented(st.Theme, filter, "平台", items, st.sfxTick)
 	})
 	ui.Show(func() bool {
 		return len(v.selected.Get()) == 0 && len(st.Workspace.Get().Groups) == 0 && len(v.rooms()) > 0
@@ -275,8 +297,8 @@ func (v *libraryView) room(key string) {
 					if action(st.unfavoriteRoom(key)) {
 						v.selected.Set(slices.DeleteFunc(slices.Clone(v.selected.Peek()), func(k string) bool { return k == key }))
 					}
-				} else {
-					action(st.saveRooms([]string{key}, false))
+				} else if action(st.saveRooms([]string{key}, false)) {
+					st.sfxConfirm()
 				}
 			}})
 			if system {
@@ -289,8 +311,17 @@ func (v *libraryView) room(key string) {
 				components.InsetWell(st.Theme, func() {
 					name := ui.NewSignal(ui.Untrack(get).Name)
 					saveName := func() {
-						if n := strings.TrimSpace(name.Peek()); n != "" {
-							action(st.editRoom(key, func(e *config.Caster) { e.Name = n }))
+						n := strings.TrimSpace(name.Peek())
+						if n == "" {
+							action(errors.New("请输入主播名称"))
+							return
+						}
+						if n == get().Name {
+							return
+						}
+						if action(st.editRoom(key, func(e *config.Caster) { e.Name = n })) {
+							name.Set(n)
+							ui.Current().Toast("已保存名称")
 						}
 					}
 					line(func() {
@@ -315,10 +346,11 @@ func (st *State) preset(c config.Caster) Preset {
 	for _, e := range st.Roster {
 		if e.key == p.key {
 			p.bitmap = e.bitmap
+			p.avatarPath = e.avatarPath
 			break
 		}
 	}
-	return p
+	return p.resolveAvatar()
 }
 
 func (v *libraryView) createGroup() {
@@ -331,6 +363,7 @@ func (v *libraryView) createGroup() {
 	v.tab.Set(2)
 	v.fly(groups[len(groups)-1].ID, keys)
 	v.selected.Set(nil)
+	v.st.sfxConfirm()
 }
 
 func (v *libraryView) groups() {
@@ -353,7 +386,7 @@ func groupIDs(st *State) []string {
 }
 
 // Keep a mounted selector in sync when switching between groups with shared members.
-func preferenceSelector(store *theme.Store, name string, read func() config.Preference, save func(config.Preference) error) ui.Element {
+func preferenceSelector(store *theme.Store, name string, read func() config.Preference, save func(config.Preference) error, onPick ...func()) ui.Element {
 	tiers := []config.Preference{config.Less, config.Normal, config.More}
 	current := func() int {
 		if i := slices.Index(tiers, read()); i >= 0 {
@@ -368,7 +401,7 @@ func preferenceSelector(store *theme.Store, name string, read func() config.Pref
 			selected.Set(old)
 		}
 	})
-	return components.CompactSegmented(store, selected, "出场偏好 "+name, []components.SegmentItem{{Label: "低"}, {Label: "中"}, {Label: "高"}})
+	return components.CompactSegmented(store, selected, "出场偏好 "+name, []components.SegmentItem{{Label: "低"}, {Label: "中"}, {Label: "高"}}, onPick...)
 }
 
 func (v *libraryView) group(id string) {
@@ -420,9 +453,20 @@ func (v *libraryView) group(id string) {
 					if g.ID == "" {
 						return
 					}
-					g.Name = name.Peek()
+					next := strings.TrimSpace(name.Peek())
+					if next == g.Name {
+						editing.Set(false)
+						return
+					}
+					if next == "" {
+						action(errors.New("请输入组名"))
+						return
+					}
+					g.Name = next
 					if action(st.putGroup(g)) {
 						editing.Set(false)
+						name.Set(next)
+						ui.Current().Toast("已重命名为 " + next)
 					}
 				}
 				components.Field(st.Theme, name, "修改组名", submit).AutoFocus().OnKey(func(e ui.KeyEvent) bool {
@@ -488,7 +532,7 @@ func (v *libraryView) group(id string) {
 						}
 					})
 					ui.Show(func() bool { return multiple.Get() && !room().IsOfficial }, func() {
-						preferenceSelector(st.Theme, ui.Untrack(room).Name, func() config.Preference { return group().Preferences[key] }, func(p config.Preference) error { return st.setGroupPreference(id, key, p) }).Style(s.Dynamic(func() s.Attr { return s.Of(s.Width(12 * st.Theme.Settings.Get().UIFontSize)) }))
+						preferenceSelector(st.Theme, ui.Untrack(room).Name, func() config.Preference { return group().Preferences[key] }, func(p config.Preference) error { return st.setGroupPreference(id, key, p) }, st.sfxTick).Style(s.Dynamic(func() s.Attr { return s.Of(s.Width(12 * st.Theme.Settings.Get().UIFontSize)) }))
 					})
 					components.IconButton(st.Theme, components.IconButtonOptions{Label: "移出组 " + key, Tooltip: "移出该组", Icon: icons.X, OnClick: func() {
 						g := ui.Untrack(group)

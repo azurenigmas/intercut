@@ -18,8 +18,6 @@ import (
 func ElevatedCard(st *theme.Store, fn func()) ui.Element {
 	return ui.Column().
 		Style(
-			s.Padding(theme.Space16),
-			s.Gap(theme.Space12),
 			s.BorderWidth(theme.Rim),
 			ui.Animate(motion.ThemeSurface),
 		).
@@ -27,6 +25,8 @@ func ElevatedCard(st *theme.Store, fn func()) ui.Element {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			return s.Of(
+				s.Padding(m.Space(theme.Space16)),
+				s.Gap(m.Space(theme.Space12)),
 				s.Radius(m.PanelRadius),
 				s.Background(p.Surface.Elevated),
 				s.BorderColor(p.Border.Default),
@@ -40,8 +40,6 @@ func ElevatedCard(st *theme.Store, fn func()) ui.Element {
 func InsetWell(st *theme.Store, fn func()) ui.Element {
 	return ui.Column().
 		Style(
-			s.Padding(theme.Space12, theme.Space16),
-			s.Gap(theme.Space08),
 			s.BorderWidth(theme.Rim),
 			ui.Animate(motion.ThemeSurface),
 		).
@@ -49,7 +47,9 @@ func InsetWell(st *theme.Store, fn func()) ui.Element {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			return s.Of(
-				s.Radius(m.PanelRadius),
+				s.Padding(m.Space(theme.Space12), m.Space(theme.Space16)),
+				s.Gap(m.Space(theme.Space08)),
+				s.Radius(m.Concentric(m.PanelRadius, m.Space(theme.Space06))),
 				s.Background(p.Surface.Inset),
 				s.BorderColor(p.Border.Subtle),
 			)
@@ -93,8 +93,10 @@ func SectionHeader(st *theme.Store, title, meta string) ui.Element {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Gap(theme.Space08),
-			s.Padding(theme.Space06, 0, theme.Space02, 0),
+			s.Dynamic(func() s.Attr {
+				m := st.Controls.Get()
+				return s.Of(s.Gap(m.Space(theme.Space08)), s.Padding(m.Space(theme.Space06), 0, m.Space(theme.Space02), 0))
+			}),
 		).
 		Children(func() {
 			Label(st, title, theme.TextSmall, true).Style(s.FontWeight(s.Medium), s.LetterSpacing(0.4))
@@ -133,9 +135,9 @@ func Field(st *theme.Store, value *ui.Signal[string], label string, submit func(
 	if submit != nil {
 		field.OnSubmit(submit)
 	}
-	el := field.Label(label).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, theme.Space10), s.BorderWidth(theme.Rim), ui.Animate(motion.Control), s.Dynamic(func() s.Attr {
+	el := field.Label(label).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.BorderWidth(theme.Rim), ui.Animate(motion.Control), s.Dynamic(func() s.Attr {
 		p, m := st.Palette.Get(), st.Controls.Get()
-		return s.Of(s.Background(p.Surface.Inset), s.TextColor(p.Text.Default), s.FontSize(theme.TextSmall.Size(st.Settings.Get().UIFontSize)), s.Height(m.Height), s.BorderColor(p.Border.Default), s.Radius(m.Radius), s.FocusVisible(s.BorderColor(p.Border.Focused)))
+		return s.Of(s.Background(p.Surface.Inset), s.TextColor(p.Text.Default), s.Padding(0, m.Space(theme.Space10)), s.FontSize(theme.TextSmall.Size(st.Settings.Get().UIFontSize)), s.FixedLineHeight(theme.TextSmall.LineHeight(st.Settings.Get().UIFontSize)), s.Height(m.Height), s.BorderColor(p.Border.Default), s.Radius(m.ButtonRadius(m.Height)), s.FocusVisible(s.BorderColor(p.Border.Focused)))
 	}))
 
 	return el
@@ -147,13 +149,15 @@ func SearchField(st *theme.Store, value *ui.Signal[string], label string) ui.Ele
 	box := ui.Row().
 		Style(
 			s.Grow(1), s.Basis(0), s.MinWidth(0),
-			s.Align(s.Center), s.Gap(theme.Space08), s.Padding(0, theme.Space10),
+			s.Align(s.Center),
 			s.BorderWidth(theme.Rim), ui.Animate(motion.Control),
 			s.Dynamic(func() s.Attr {
 				p, m := st.Palette.Get(), st.Controls.Get()
 				return s.Of(
 					s.Height(m.Height),
-					s.Radius(m.Radius),
+					s.Gap(m.Space(theme.Space08)),
+					s.Padding(0, m.Space(theme.Space10)),
+					s.Radius(m.ButtonRadius(m.Height)),
 					s.Background(p.Surface.Inset),
 					s.BorderColor(p.Border.Subtle),
 					s.FocusWithin(s.BorderColor(p.Border.Focused)),
@@ -179,21 +183,23 @@ func SearchField(st *theme.Store, value *ui.Signal[string], label string) ui.Ele
 }
 
 func GroupTarget(st *theme.Store, over func() bool, body func()) ui.Element {
-	return ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08), s.Padding(theme.Space12, theme.Space16), s.BorderWidth(theme.Rim), ui.Animate(motion.GroupTarget), s.Enter(s.Opacity(0), s.X(-16)), s.Exit(s.Opacity(0), s.X(16)), s.Dynamic(func() s.Attr {
+	return ui.Column().Style(s.Width(s.Fill), s.BorderWidth(theme.Rim), ui.Animate(motion.GroupTarget), s.Enter(s.Opacity(0), s.X(-16)), s.Exit(s.Opacity(0), s.X(16)), s.Dynamic(func() s.Attr {
 		p := st.Palette.Get()
+		m := st.Controls.Get()
 		bg, edge := p.Surface.Inset, p.Border.Subtle
 		if over() {
 			bg, edge = p.Accent.Muted, p.Accent.Foreground
 		}
-		return s.Of(s.Background(bg), s.BorderColor(edge), s.Radius(st.Controls.Get().PanelRadius))
+		return s.Of(s.Background(bg), s.BorderColor(edge), s.Gap(m.Space(theme.Space08)), s.Padding(m.Space(theme.Space12), m.Space(theme.Space16)), s.Radius(m.PanelRadius))
 	})).Children(body)
 }
 
 // ListRow uses the same selection treatment as GroupTarget, without a
 // permanent card around every room.
 func ListRow(st *theme.Store, selected func() bool, body func()) ui.Element {
-	return ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06), s.Padding(theme.Space06, theme.Space10), s.BorderWidth(theme.Rim), ui.Animate(motion.Control), s.Dynamic(func() s.Attr {
+	return ui.Column().Style(s.Width(s.Fill), s.BorderWidth(theme.Rim), ui.Animate(motion.Control), s.Dynamic(func() s.Attr {
 		p := st.Palette.Get()
+		m := st.Controls.Get()
 		bg := s.Transparent
 		border := s.Transparent
 		sel := selected != nil && selected()
@@ -209,7 +215,7 @@ func ListRow(st *theme.Store, selected func() bool, body func()) ui.Element {
 		if sel {
 			hover = bg.Mix(p.Accent.Foreground, .10)
 		}
-		return s.Of(s.Radius(st.Controls.Get().Radius), s.Background(bg), s.BorderColor(border), s.Hover(s.Background(hover)))
+		return s.Of(s.Gap(m.Space(theme.Space06)), s.Padding(m.Space(theme.Space06), m.Space(theme.Space10)), s.Radius(m.Radius), s.Background(bg), s.BorderColor(border), s.Hover(s.Background(hover)))
 	})).Children(body)
 }
 
@@ -221,7 +227,6 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Padding(0, theme.Space10),
 			s.BorderWidth(theme.Rim),
 			s.Cursor(s.CursorPointer),
 			s.Pressed(s.Scale(0.96)),
@@ -235,7 +240,8 @@ func BadgeButton[T ui.StringValue](st *theme.Store, label string, text T, tone B
 			bg, border, fg := badgeColors(p, tone)
 			return s.Of(
 				s.Height(m.BadgeHeight+2),
-				s.Radius((m.BadgeHeight+2)/2),
+				s.Padding(0, m.Space(theme.Space10)),
+				s.Radius(theme.Pill(m.BadgeHeight+2)),
 				s.Background(bg),
 				s.BorderColor(border),
 				s.TextColor(fg),
@@ -263,8 +269,6 @@ func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, 
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Gap(theme.Space06),
-			s.Padding(0, theme.Space08, 0, theme.Space10),
 			s.BorderWidth(theme.Rim),
 			s.Cursor(s.CursorPointer),
 			s.Pressed(s.Scale(0.96)),
@@ -282,7 +286,9 @@ func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, 
 			bg, border, fg := badgeColors(p, t)
 			return s.Of(
 				s.Height(m.BadgeHeight+4),
-				s.Radius((m.BadgeHeight+4)/2),
+				s.Gap(m.Space(theme.Space06)),
+				s.Padding(0, m.Space(theme.Space08), 0, m.Space(theme.Space10)),
+				s.Radius(theme.Pill(m.BadgeHeight+4)),
 				s.Background(bg),
 				s.BorderColor(border),
 				s.TextColor(fg),
@@ -324,13 +330,13 @@ func VersionCapsule(st *theme.Store, label, tooltip string, text func() string, 
 func FeatureTile(st *theme.Store, icon icons.Name, title, note string) ui.Element {
 	return ui.Column().Style(
 		s.Grow(1), s.Basis(0), s.MinWidth(0),
-		s.Padding(theme.Space16), s.Gap(theme.Space10),
 		s.BorderWidth(theme.Rim),
 		ui.Animate(motion.Control),
 		s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			return s.Of(
+				s.Padding(m.Space(theme.Space16)), s.Gap(m.Space(theme.Space10)),
 				s.Radius(m.PanelRadius),
 				s.Background(p.Surface.Inset),
 				s.BorderColor(p.Border.Subtle),
@@ -392,8 +398,10 @@ func EmptyState(st *theme.Store, opts EmptyStateOptions) ui.Element {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Gap(theme.Space12),
-			s.Padding(theme.Space32, theme.Space16),
+			s.Dynamic(func() s.Attr {
+				m := st.Controls.Get()
+				return s.Of(s.Gap(m.Space(theme.Space12)), s.Padding(m.Space(theme.Space32), m.Space(theme.Space16)))
+			}),
 			ui.Animate(motion.Fade),
 			s.Enter(s.Opacity(0)),
 		).
@@ -443,19 +451,19 @@ func EmptyState(st *theme.Store, opts EmptyStateOptions) ui.Element {
 func StudioCard(st *theme.Store, active func() bool, accent func() s.Color, body func()) ui.Element {
 	return ui.Column().Style(
 		s.Width(s.Fill),
-		s.Gap(theme.Space06),
-		s.Padding(theme.Space08, theme.Space10),
 		s.BorderWidth(theme.Rim),
 		s.Overflow(s.Clip),
 		ui.Animate(motion.Control),
 		s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
-			rad := m.Radius + 2
+			rad := m.Radius + 2*m.Scale/2
 			on := active != nil && active()
 			if on && accent != nil {
 				col := accent()
 				return s.Of(
+					s.Gap(m.Space(theme.Space06)),
+					s.Padding(m.Space(theme.Space08), m.Space(theme.Space10)),
 					s.Radius(rad),
 					ui.GradientFill(ui.LinearGradient{
 						From:  col.Alpha(0.16),
@@ -467,6 +475,8 @@ func StudioCard(st *theme.Store, active func() bool, accent func() s.Color, body
 				)
 			}
 			return s.Of(
+				s.Gap(m.Space(theme.Space06)),
+				s.Padding(m.Space(theme.Space08), m.Space(theme.Space10)),
 				s.Radius(rad),
 				s.Background(p.Stage.Card),
 				s.BorderColor(p.Stage.Divider),
@@ -493,8 +503,6 @@ func ActionRow(st *theme.Store, opts ActionRowOptions, body func()) ui.Element {
 			s.Width(s.Fill),
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
-			s.Gap(theme.Space10),
-			s.Padding(theme.Space08, theme.Space10),
 			s.BorderWidth(theme.Rim),
 			s.BorderColor(s.Transparent),
 			s.Background(s.Transparent),
@@ -507,7 +515,7 @@ func ActionRow(st *theme.Store, opts ActionRowOptions, body func()) ui.Element {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			dis := opts.Disabled != nil && opts.Disabled()
-			attr := s.Of(s.Radius(m.Radius + 2))
+			attr := s.Of(s.Gap(m.Space(theme.Space10)), s.Padding(m.Space(theme.Space08), m.Space(theme.Space10)), s.Radius(m.ButtonRadius(m.RowHeight)))
 			if dis {
 				return s.Of(attr, s.Hover(s.Background(s.Transparent)), s.Pressed(s.Scale(1)))
 			}
@@ -598,6 +606,12 @@ func PulseDot(st *theme.Store, active func() bool, color func() s.Color, inactiv
 // LiveDot renders a crisp breathing indicator dot in a semantic or caster color.
 func LiveDot(st *theme.Store, active func() bool, color func() s.Color) ui.Element {
 	return PulseDot(st, active, color, 0.45, true)
+}
+
+// StaticDot renders the same indicator dot without animation. Ordinary list
+// rows use it instead of a breathing dot so long lists do not wake frames.
+func StaticDot(st *theme.Store, color func() s.Color) ui.Element {
+	return PulseDot(st, nil, color, 1, false)
 }
 
 // OnAirBar renders a subtle glowing vertical indicator pill on the leading edge

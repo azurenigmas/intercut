@@ -24,6 +24,7 @@ import com.azurenigmas.intercut.design.Metrics
 import com.azurenigmas.intercut.design.Motion
 import com.azurenigmas.intercut.design.MotionFrameLocker
 import com.azurenigmas.intercut.design.OKLCH
+import com.azurenigmas.intercut.design.Sfx
 import com.azurenigmas.intercut.design.PlatformBadgePainter
 import com.azurenigmas.intercut.design.StrokeIconDrawable
 import com.azurenigmas.intercut.engine.CasterSource
@@ -59,8 +60,8 @@ class CasterConsoleRow(context: Context) : View(context) {
     private val segWidthPx = Metrics.dpF(context, 96f)
     private val segHeightPx = Metrics.dpF(context, 32f)
     private val segPadPx = Metrics.dpF(context, 3f)
-    private val segOuterRadiusPx = Metrics.dpF(context, 11f)
-    private val segInnerRadiusPx = Metrics.dpF(context, Metrics.innerRadiusDp(11f, 3f))
+    private val segOuterRadiusPx = Metrics.dpF(context, Metrics.RADIUS_TRACK)
+    private val segInnerRadiusPx = Metrics.dpF(context, Metrics.innerRadiusDp(Metrics.RADIUS_TRACK, 3f))
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var palette: ColorPalette = ColorTokens.Dark
@@ -214,11 +215,7 @@ class CasterConsoleRow(context: Context) : View(context) {
         activeProgress.set(active, instant)
         cardBgColor.set(palette.surface, instant)
         segTrackColor.set(palette.surfaceTrack, instant)
-        segThumbColor.set(
-            if (palette.isDark) androidx.core.graphics.ColorUtils.blendARGB(palette.surfaceElevated, palette.inkPrimary, 0.10f)
-            else palette.surface,
-            instant,
-        )
+        segThumbColor.set(segThumbColorFor(palette), instant)
         auraColorAnim.set(palette.auraFor(slot), instant)
         titleColorAnim.set(palette.inkPrimary, instant)
         metaColorAnim.set(palette.inkSecondary, instant)
@@ -242,12 +239,17 @@ class CasterConsoleRow(context: Context) : View(context) {
         palette = newPalette
         cardBgColor.set(newPalette.surface)
         segTrackColor.set(newPalette.surfaceTrack)
-        segThumbColor.set(if (newPalette.isDark) newPalette.surfaceElevated else newPalette.surface)
+        // Keep the slider thumb's dark lift identical to a fresh bind after a theme switch.
+        segThumbColor.set(segThumbColorFor(newPalette))
         auraColorAnim.set(newPalette.auraFor(slotIndex))
         titleColorAnim.set(newPalette.inkPrimary)
         metaColorAnim.set(newPalette.inkSecondary)
         invalidate()
     }
+
+    private fun segThumbColorFor(p: ColorPalette): Int =
+        if (p.isDark) androidx.core.graphics.ColorUtils.blendARGB(p.surfaceElevated, p.inkPrimary, 0.10f)
+        else p.surface
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
@@ -636,6 +638,7 @@ class CasterConsoleRow(context: Context) : View(context) {
         weightSpring.animateToFinalPosition(idx.toFloat())
         if (next != caster.preference) {
             Haptics.tick(this)
+            Sfx.tick()
             source = caster.copy(preference = next)
             onWeightChanged?.invoke(caster, next)
         }

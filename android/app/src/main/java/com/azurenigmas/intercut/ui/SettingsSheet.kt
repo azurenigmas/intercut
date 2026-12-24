@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
+import com.azurenigmas.intercut.design.AppVersion
 import com.azurenigmas.intercut.design.ColorPalette
 import com.azurenigmas.intercut.design.ColorTokens
 import com.azurenigmas.intercut.design.Haptics
@@ -35,11 +36,15 @@ class SettingsSheet(
     private val onOpenPlatformLogin: (Platform) -> Unit,
     private val onCheckUpdate: () -> Unit = {},
     private val onExportTimeline: () -> Unit = {},
+    private val onSoundFxChanged: (Boolean) -> Unit = {},
 ) : PhysicalSheetHost(context, halfRatio = 0.72f, fullRatio = 0.88f, twoDetents = false) {
 
     private val scrollView = ScrollView(context)
     private val content = LinearLayout(context)
-    private val themeBar = SegmentedPillBar(context, arrayOf("自动", "浅色", "深色")) { idx ->
+    // 3-segment and 4-segment tracks share the same per-segment width ratio,
+    // and scale with the available width on wide screens.
+    private val segmentTrackW = segmentTrackWidth(context, 4)
+    private val themeBar = SegmentedPillBar(context, arrayOf("自动", "浅色", "深色"), "外观") { idx ->
         val mode = when (idx) {
             1 -> ThemeMode.LIGHT
             2 -> ThemeMode.DARK
@@ -47,36 +52,40 @@ class SettingsSheet(
         }
         onThemeModeChanged(mode)
     }
-    private val qualityBar = SegmentedPillBar(context, arrayOf("自动", "低", "中", "高")) { idx ->
+    private val qualityBar = SegmentedPillBar(context, arrayOf("自动", "低", "中", "高"), "清晰度") { idx ->
         onQualityChanged(idx)
     }
-    private val hapticSwitch = SpringToggleSwitch(context) { enabled ->
+    private val hapticSwitch = SpringToggleSwitch(context, "切镜震动") { enabled ->
         onCutHapticChanged(enabled)
+    }
+    private val soundSwitch = SpringToggleSwitch(context, "交互音效") { enabled ->
+        onSoundFxChanged(enabled)
     }
 
     private val rowTitles = mutableListOf<TextView>()
     private val rowMetas = mutableListOf<TextView>()
-    private val versionChevronIcon = com.azurenigmas.intercut.design.StrokeIconDrawable(
-        com.azurenigmas.intercut.design.IconName.CHEVRON_DOWN, 0
-    )
+    private val chevronIcons = mutableListOf<com.azurenigmas.intercut.design.StrokeIconDrawable>()
     private val cards = mutableListOf<GradientDrawable>()
     private val dividers = mutableListOf<View>()
     private val accountButtons = mutableMapOf<Platform, Pair<TextView, GradientDrawable>>()
     private val platformBadges = mutableListOf<PlatformEmblemView>()
     private val signedInPlatforms = mutableSetOf<Platform>()
+    private val versionLabel: String = AppVersion.label(context).ifEmpty { "v0.1.0-beta.1" }
 
     init {
         val padH = Metrics.dp(context, Metrics.SPACE_16)
         content.orientation = LinearLayout.VERTICAL
         content.setPadding(padH, Metrics.dp(context, 4f), padH, Metrics.dp(context, 24f))
 
-        // Group 1: 外观 / 清晰度 / 切镜震动
+        // Group 1: 外观 / 清晰度 / 切镜震动 / 交互音效
         content.addView(buildCard { card ->
-            card.addView(buildRow("外观", themeBar, Metrics.dp(context, 196f), Metrics.dp(context, 34f)))
+            card.addView(buildRow("外观", themeBar, segmentTrackWidth(context, 3), Metrics.dp(context, 34f)))
             card.addView(makeDivider())
-            card.addView(buildRow("清晰度", qualityBar, Metrics.dp(context, 196f), Metrics.dp(context, 34f)))
+            card.addView(buildRow("清晰度", qualityBar, segmentTrackW, Metrics.dp(context, 34f)))
             card.addView(makeDivider())
             card.addView(buildRow("切镜震动", hapticSwitch, Metrics.dp(context, 48f), Metrics.dp(context, 28f)))
+            card.addView(makeDivider())
+            card.addView(buildRow("交互音效", soundSwitch, Metrics.dp(context, 48f), Metrics.dp(context, 28f)))
         })
 
         // Group 2: 平台账号
@@ -93,7 +102,9 @@ class SettingsSheet(
                     text = "登录"
                     gravity = Gravity.CENTER
                     background = btnBg
+                    minimumWidth = Metrics.dp(context, Metrics.MIN_TOUCH_TARGET_DP)
                     setPadding(Metrics.dp(context, 14f), 0, Metrics.dp(context, 14f), 0)
+                    isFocusable = true
                     setOnClickListener {
                         Haptics.tick(it)
                         onOpenPlatformLogin(platform)
@@ -112,11 +123,13 @@ class SettingsSheet(
             }
             val ver = TextView(context).apply {
                 Typography.meta(this)
-                text = "v0.1.0-beta.1"
+                text = versionLabel
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             rowMetas.add(ver)
+            val versionChevron = newChevron()
             val chevron = android.widget.ImageView(context).apply {
-                setImageDrawable(versionChevronIcon)
+                setImageDrawable(versionChevron)
                 rotation = -90f
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }
@@ -125,7 +138,8 @@ class SettingsSheet(
             verWrap.addView(chevron, LinearLayout.LayoutParams(cSz, cSz).apply { marginStart = Metrics.dp(context, 4f) })
             val versionRow = buildRow("版本", verWrap, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             versionRow.isClickable = true
-            versionRow.contentDescription = "版本 v0.1.0-beta.1，检查更新"
+            versionRow.isFocusable = true
+            versionRow.contentDescription = "版本 $versionLabel，检查更新"
             versionRow.setOnClickListener {
                 Haptics.tick(it)
                 onCheckUpdate()
@@ -139,10 +153,12 @@ class SettingsSheet(
             val exportMeta = TextView(context).apply {
                 Typography.meta(this)
                 text = "XML"
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             rowMetas.add(exportMeta)
+            val exportChevronDrawable = newChevron()
             val exportChevron = android.widget.ImageView(context).apply {
-                setImageDrawable(versionChevronIcon)
+                setImageDrawable(exportChevronDrawable)
                 rotation = -90f
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }
@@ -150,6 +166,7 @@ class SettingsSheet(
             exportWrap.addView(exportChevron, LinearLayout.LayoutParams(cSz, cSz).apply { marginStart = Metrics.dp(context, 4f) })
             val exportRow = buildRow("导出时间线", exportWrap, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             exportRow.isClickable = true
+            exportRow.isFocusable = true
             exportRow.contentDescription = "导出 Premiere 时间线 XML"
             exportRow.setOnClickListener {
                 Haptics.tick(it)
@@ -165,7 +182,7 @@ class SettingsSheet(
 
     override fun canContentScrollUp(): Boolean = scrollView.canScrollVertically(-1)
 
-    fun syncState(mode: ThemeMode, qualityIndex: Int, cutHaptic: Boolean) {
+    fun syncState(mode: ThemeMode, qualityIndex: Int, cutHaptic: Boolean, soundFx: Boolean = true) {
         val themeIdx = when (mode) {
             ThemeMode.SYSTEM -> 0
             ThemeMode.LIGHT -> 1
@@ -174,7 +191,13 @@ class SettingsSheet(
         themeBar.setSelected(themeIdx, animate = false)
         qualityBar.setSelected(qualityIndex, animate = false)
         hapticSwitch.setChecked(cutHaptic, animate = false)
+        soundSwitch.setChecked(soundFx, animate = false)
     }
+
+    private fun newChevron(): com.azurenigmas.intercut.design.StrokeIconDrawable =
+        com.azurenigmas.intercut.design.StrokeIconDrawable(
+            com.azurenigmas.intercut.design.IconName.CHEVRON_DOWN, 0
+        ).also { chevronIcons.add(it) }
 
     fun setPlatformSignedIn(platform: Platform, signedIn: Boolean, palette: ColorPalette) {
         if (signedIn) signedInPlatforms.add(platform) else signedInPlatforms.remove(platform)
@@ -191,11 +214,12 @@ class SettingsSheet(
         dividers.forEach { it.setBackgroundColor(newPalette.divider) }
         rowTitles.forEach { it.setTextColor(newPalette.inkPrimary) }
         rowMetas.forEach { it.setTextColor(newPalette.inkSecondary) }
-        versionChevronIcon.setColor(newPalette.inkMuted)
+        chevronIcons.forEach { it.setColor(newPalette.inkMuted) }
         platformBadges.forEach { it.setCutout(newPalette.surface) }
         themeBar.applyPalette(newPalette)
         qualityBar.applyPalette(newPalette)
         hapticSwitch.applyPalette(newPalette)
+        soundSwitch.applyPalette(newPalette)
         updateAccountButtons(newPalette)
     }
 
@@ -240,6 +264,7 @@ class SettingsSheet(
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Metrics.dp(context, 56f))
             if (leadingPlatform != null) {
                 val badge = PlatformEmblemView(context, leadingPlatform)
+                badge.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 platformBadges.add(badge)
                 val sz = Metrics.dp(context, 24f)
                 addView(badge, LinearLayout.LayoutParams(sz, sz).apply { marginEnd = Metrics.dp(context, 10f) })
@@ -250,8 +275,12 @@ class SettingsSheet(
                 trailing.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                     val hit = android.graphics.Rect()
                     view.getHitRect(hit)
-                    val extra = ((Metrics.dp(context, 48f) - hit.height()) / 2).coerceAtLeast(0)
-                    hit.inset(0, -extra)
+                    val target = Metrics.dp(context, 48f)
+                    val extraY = ((target - hit.height()) / 2).coerceAtLeast(0)
+                    val extraX = ((target - hit.width()) / 2).coerceAtLeast(0)
+                    hit.left = (hit.left - extraX).coerceAtLeast(0)
+                    hit.right = (hit.right + extraX).coerceAtMost(width)
+                    hit.inset(0, -extraY)
                     touchDelegate = android.view.TouchDelegate(hit, view)
                 }
             }
@@ -287,8 +316,15 @@ private class PlatformEmblemView(
     }
 }
 
+private fun segmentTrackWidth(context: Context, segments: Int): Int {
+    val screenDp = context.resources.configuration.screenWidthDp.toFloat()
+    val fourSegmentDp = (screenDp * 0.50f).coerceIn(196f, 264f)
+    return Metrics.dp(context, fourSegmentDp * segments / 4f)
+}
+
 private class SpringToggleSwitch(
     context: Context,
+    label: String,
     private val onChanged: (Boolean) -> Unit,
 ) : View(context) {
     private var palette: ColorPalette = ColorTokens.Dark
@@ -343,8 +379,26 @@ private class SpringToggleSwitch(
     }
 
     init {
-        contentDescription = "切镜震动"
+        contentDescription = label
         isClickable = true
+        isFocusable = true
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        info.isChecked = checked
+        info.stateDescription = if (checked) "已开启" else "已关闭"
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) {
+            performClick()
+            return true
+        }
+        return super.performAccessibilityAction(action, arguments)
     }
 
     override fun performClick(): Boolean {

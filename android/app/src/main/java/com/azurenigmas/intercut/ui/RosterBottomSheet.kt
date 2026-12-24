@@ -26,6 +26,7 @@ import com.azurenigmas.intercut.design.IconName
 import com.azurenigmas.intercut.design.Metrics
 import com.azurenigmas.intercut.design.Motion
 import com.azurenigmas.intercut.design.OKLCH
+import com.azurenigmas.intercut.design.Sfx
 import com.azurenigmas.intercut.design.StrokeIconDrawable
 import com.azurenigmas.intercut.design.Typography
 
@@ -196,6 +197,19 @@ class RosterBottomSheet(
         body.addView(recycler, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         sheetContainer.addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // On wide screens cap the two action buttons so they stay balanced
+        // capsules instead of stretching across the whole drawer.
+        val maxSpan = Metrics.dp(context, 560f)
+        val side = if (w > maxSpan + Metrics.dp(context, 32f)) {
+            (w - maxSpan) / 2
+        } else {
+            0
+        }
+        groupActionsRow.setPadding(side, 0, side, 0)
     }
 
     fun clearSearch() {
@@ -592,6 +606,7 @@ class RosterBottomSheet(
 class SegmentedPillBar(
     context: Context,
     private val labels: Array<String>,
+    private val label: String = "",
     private val onSelected: (Int) -> Unit,
 ) : View(context) {
     private val padPx = Metrics.dpF(context, 3f)
@@ -632,11 +647,15 @@ class SegmentedPillBar(
 
     init {
         isFocusable = true
-        contentDescription = labels[selectedIndex]
+        contentDescription = describe(labels[selectedIndex])
     }
+
+    private fun describe(value: String): String = if (label.isEmpty()) value else "$label $value"
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.RadioGroup"
+        info.stateDescription = describe(labels[selectedIndex])
         for (i in labels.indices) if (i != selectedIndex) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(actions[i], labels[i]))
         }
@@ -645,15 +664,21 @@ class SegmentedPillBar(
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         val i = actions.indexOf(action)
         if (i < 0) return super.performAccessibilityAction(action, arguments)
+        Sfx.tick()
         setSelected(i)
         onSelected(i)
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 
     fun setSelected(index: Int, animate: Boolean = true) {
         val clamped = index.coerceIn(0, labels.lastIndex)
         selectedIndex = clamped
-        contentDescription = labels[clamped]
+        contentDescription = describe(labels[clamped])
         if (animate) {
             spring.setStartValue(thumbPos)
             spring.animateToFinalPosition(clamped.toFloat())
@@ -697,9 +722,11 @@ class SegmentedPillBar(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) return true
         if (event.actionMasked == MotionEvent.ACTION_UP) {
+            performClick()
             val idx = ((event.x / width.coerceAtLeast(1)) * labels.size).toInt().coerceIn(0, labels.lastIndex)
             if (idx != selectedIndex) {
                 Haptics.tick(this)
+                Sfx.tick()
                 setSelected(idx, animate = true)
                 onSelected(idx)
             }

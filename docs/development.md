@@ -1,6 +1,6 @@
 # 开发与验证
 
-在 Windows x64 的 Git Bash 中从仓库根目录运行。Go 版本见 [go.mod](../go.mod)。桌面端固定使用 MyGo `v1.0.0-beta.10`（`b2e5bae`），由 Go 模块拉取，无需单独检出。
+在 Windows x64 的 Git Bash 中从仓库根目录运行。Go 版本见 [go.mod](../go.mod)。桌面端固定使用 MyGo `v1.0.0-beta.15`，由 Go 模块拉取，无需单独检出。
 
 ## 默认检查
 
@@ -9,6 +9,8 @@ bash scripts/check.sh
 ```
 
 脚本关闭 CGO 和 Go 工作区覆盖，依次检查 gofmt、模块清单和校验和，再编译、静态检查并运行默认测试。需要 FFmpeg 和 ffprobe。提交前执行 `gofmt -w cmd internal scripts/pip-eval scripts/relay-corpus`。Windows 资源由 `python scripts/gen-winres.py` 从 `resources/icon.ico` 和 `mygo.json` 生成，修改图标或版本后重新生成。
+
+界面提示音位于 `internal/ui/sfx/ic_tick.wav`、`ic_confirm.wav`、`ic_fold.wav`（48 kHz PCM16 单声道），由 `//go:embed` 打进桌面端；Android 使用同内容资源 `android/app/src/main/res/raw/ic_*.wav`。两端的“交互音效”开关默认开启并持久化，受静音、`-silent` / `silent_test`、系统静音、后台与直播有声期间门控，首次用户操作前不会创建或触碰音频设备。
 
 ## 语音和画中画资源
 

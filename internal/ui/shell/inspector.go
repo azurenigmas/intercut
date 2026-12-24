@@ -30,7 +30,7 @@ func appearanceSettings(st *State) {
 	components.SectionHeader(st.Theme, "外观", "")
 	components.InsetWell(st.Theme, func() {
 		components.SettingRow(st.Theme, "强调色", "应用于首页、控件与选中状态", func() {
-			components.AccentSwatches(st.Theme)
+			components.AccentSwatches(st.Theme, st.sfxTick)
 		})
 
 		components.HairlineH(st.Theme)
@@ -51,7 +51,7 @@ func appearanceSettings(st *State) {
 				{Label: "紧凑"},
 				{Label: "标准"},
 				{Label: "舒适"},
-			}, false)
+			}, false, st.sfxTick)
 		})
 	})
 }
@@ -66,17 +66,20 @@ func fontSizeIndex(sz float32) int {
 }
 
 func globalQuality(st *State, store *theme.Store) {
-	qualitySelectorNamed(store, "全局清晰度", "自动", func() string { return st.Workspace.Get().Settings.Quality }, func(q string) {
+	qualitySelectorNamed(store, "全局清晰度", "自动", func() string { return st.Workspace.Get().Settings.Quality }, func(q string) error {
 		ws := st.Workspace.Peek()
 		if ws.Settings.Quality == q {
-			return
+			return nil
 		}
 		ws.Settings.Quality = q
-		action(st.storeWorkspace(ws))
-	})
+		return st.storeWorkspace(ws)
+	}, st.sfxTick)
 }
 
-func qualitySelectorNamed(store *theme.Store, label, first string, q func() string, apply func(string)) {
+// qualitySelectorNamed follows changes back from the workspace and rolls the
+// chosen segment back when persisting fails, so the control never shows a
+// value that was not saved.
+func qualitySelectorNamed(store *theme.Store, label, first string, q func() string, apply func(string) error, onApplied ...func()) {
 	values := [...]string{"", "low", "medium", "high"}
 	indexOf := func(val string) int {
 		for i, v := range values {
@@ -93,27 +96,41 @@ func qualitySelectorNamed(store *theme.Store, label, first string, q func() stri
 		}
 	})
 	ui.Watch(selected.Get, func(i, prev int) {
-		if i != prev && i >= 0 && i < len(values) {
-			apply(values[i])
+		if i == prev || i < 0 || i >= len(values) {
+			return
+		}
+		// Programmatic sync from q already matches the current value.
+		if i == indexOf(ui.Untrack(q)) {
+			return
+		}
+		if err := apply(values[i]); err != nil {
+			selected.Set(indexOf(ui.Untrack(q)))
+			action(err)
+			return
+		}
+		if len(onApplied) > 0 && onApplied[0] != nil {
+			onApplied[0]()
 		}
 	})
-	components.CompactSegmented(store, selected, label, []components.SegmentItem{{Label: first}, {Label: "低"}, {Label: "中"}, {Label: "高"}}).Style(s.Width(s.Fill))
+	control := components.CompactSegmented(store, selected, label, []components.SegmentItem{{Label: first}, {Label: "低"}, {Label: "中"}, {Label: "高"}})
+	if store.Palette.Peek().StageControls {
+		control.Style(s.Width(s.Fill))
+	}
 }
 
 func playbackAndStageSettings(st *State) {
 	components.SectionHeader(st.Theme, "播放与舞台", "")
 	components.InsetWell(st.Theme, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08), s.Padding(theme.Space04, 0)).Children(func() {
-			components.Label(st.Theme, "默认清晰度", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+		components.SettingRow(st.Theme, "默认清晰度", "新连接直播流使用的画质", func() {
 			globalQuality(st, st.Theme)
 		})
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "剪贴板链接监听", "复制虎牙 / 斗鱼 / 抖音 / B站链接自动识别", func() {
-			components.Switch(st.Theme, st.ClipboardWatch, "剪贴板链接监听")
+			components.Switch(st.Theme, st.ClipboardWatch, "剪贴板链接监听", st.sfxTick)
 		})
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "切换提示", "切换解说时显示短暂的高光", func() {
-			components.Switch(st.Theme, st.CutFlash, "切换提示")
+			components.Switch(st.Theme, st.CutFlash, "切换提示", st.sfxTick)
 		})
 		components.HairlineH(st.Theme)
 		muteNote := "关闭舞台声音"
@@ -121,15 +138,19 @@ func playbackAndStageSettings(st *State) {
 			muteNote = "当前由启动参数强制静音预览"
 		}
 		components.SettingRow(st.Theme, "静音预览模式", muteNote, func() {
-			components.Switch(st.Theme, st.Muted, "静音预览模式").Disabled(st.SilentMode)
+			components.Switch(st.Theme, st.Muted, "静音预览模式", st.sfxTick).Disabled(st.SilentMode)
+		})
+		components.HairlineH(st.Theme)
+		components.SettingRow(st.Theme, "交互音效", "拨档、收藏、建组与开合导播舱时的轻提示音", func() {
+			components.Switch(st.Theme, st.SoundFX, "交互音效", st.sfxTick)
 		})
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "显示底部操作坞", "显示播放、音量和延迟控件", func() {
-			components.Switch(st.Theme, st.AutoDock, "显示底部操作坞")
+			components.Switch(st.Theme, st.AutoDock, "显示底部操作坞", st.sfxTick)
 		})
 		components.HairlineH(st.Theme)
 		components.SettingRow(st.Theme, "显示技术图表", "同步波形、时间差、导播时间轨和响度表", func() {
-			components.Switch(st.Theme, st.diagnostics, "显示技术图表")
+			components.Switch(st.Theme, st.diagnostics, "显示技术图表", st.sfxTick)
 		})
 	})
 }
@@ -311,7 +332,7 @@ func aboutView(st *State) {
 			).Children(func() {
 				components.InsetWell(st.Theme, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
+						ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 							for _, k := range []platform.Kind{platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili} {
 								ui.Image(platformIcon(k).SVG()).Tooltip(platformName(k)).Style(
 									s.Opacity(0.85),
@@ -322,7 +343,7 @@ func aboutView(st *State) {
 								)
 							}
 						})
-						components.Label(st.Theme, "纯本地个人观赛工具 · 虎牙 / 斗鱼 / 抖音 / B站直播", theme.TextCaption, true)
+						components.Label(st.Theme, "纯本地个人观赛工具 · 虎牙 / 斗鱼 / 抖音 / B站直播", theme.TextCaption, true).Style(s.Shrink(1), s.MinWidth(0))
 					})
 				}).Style(s.Width(s.Fill))
 			})

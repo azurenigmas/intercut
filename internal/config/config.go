@@ -151,6 +151,7 @@ type InterfaceSettings struct {
 	ClipboardOff bool    `json:"clipboard_off,omitempty"`
 	Diagnostics  bool    `json:"diagnostics,omitempty"`
 	HideDock     bool    `json:"hide_dock,omitempty"`
+	SoundOff     bool    `json:"sound_off,omitempty"`
 }
 
 // Workspace is the root persisted JSON configuration.

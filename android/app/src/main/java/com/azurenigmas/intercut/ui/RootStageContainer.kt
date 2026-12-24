@@ -29,6 +29,7 @@ import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import com.azurenigmas.intercut.data.KplBoardSnapshot
 import com.azurenigmas.intercut.design.AnimatedColor
+import com.azurenigmas.intercut.design.AppVersion
 import com.azurenigmas.intercut.design.ColorPalette
 import com.azurenigmas.intercut.design.ColorTokens
 import com.azurenigmas.intercut.design.Haptics
@@ -37,6 +38,7 @@ import com.azurenigmas.intercut.design.Metrics
 import com.azurenigmas.intercut.design.Motion
 import com.azurenigmas.intercut.design.MotionFrameLocker
 import com.azurenigmas.intercut.design.OKLCH
+import com.azurenigmas.intercut.design.Sfx
 import com.azurenigmas.intercut.design.StrokeIconDrawable
 import com.azurenigmas.intercut.design.ThemeMode
 import com.azurenigmas.intercut.design.Typography
@@ -107,6 +109,7 @@ class RootStageContainer(
     private val audioButton = makeStageIconButton(volumeIcon) {
         stageView.muted = !stageView.muted
         syncPlaybackButtons()
+        updateSfxGate()
         scheduleControlsHide()
     }
     private val refreshButton = makeStageIconButton(StrokeIconDrawable(IconName.REFRESH, ColorTokens.Dark.inkOnStage)) {
@@ -148,10 +151,20 @@ class RootStageContainer(
     // Layer 2+: Floating overlays (strictly elevated above Stage)
     private val linkBar = GlassLinkBar(context)
     private val delayOverlay = LiquidDelayOverlay(context)
+    // Low-frequency sheets are built and attached on first use so cold start
+    // and the Lobby first frame do not pay for their view hierarchies.
+    private var rosterSheetRef: RosterBottomSheet? = null
+    private var groupEditorSheetRef: GroupEditorSheet? = null
+    private var settingsSheetRef: SettingsSheet? = null
+    private var loginSheetRef: PlatformLoginSheet? = null
     private val rosterSheet: RosterBottomSheet
+        get() = rosterSheetRef ?: buildRosterBottomSheet().also { rosterSheetRef = it }
     private val groupEditorSheet: GroupEditorSheet
+        get() = groupEditorSheetRef ?: buildGroupEditorSheet().also { groupEditorSheetRef = it }
     private val settingsSheet: SettingsSheet
+        get() = settingsSheetRef ?: buildSettingsSheet().also { settingsSheetRef = it }
     private val loginSheet: PlatformLoginSheet
+        get() = loginSheetRef ?: buildPlatformLoginSheet().also { loginSheetRef = it }
 
     // Selection may lead the committed decoder while its first frame buffers.
     private val catalog = mutableListOf<RosterEntry>()
@@ -164,6 +177,7 @@ class RootStageContainer(
     private var requestedDelay = 0
     private var qualityIndex: Int = 0
     private var cutHapticEnabled: Boolean = true
+    private var soundFxEnabled: Boolean = true
     private var lastRemoved: Pair<Int, CasterSource>? = null
 
     private var palette: ColorPalette = ColorTokens.Dark
@@ -428,7 +442,7 @@ class RootStageContainer(
         val quality = if (seconds == DelayTier.SENTENCE.seconds && qualityIndex == 0) "medium"
             else listOf("auto", "low", "medium", "high")[qualityIndex]
         resolveJob = scope.launch {
-            val jar = if (target.platform == Platform.BILIBILI) runCatching { loginSheet.biliCookies() }.getOrNull() else null
+            val jar = if (target.platform == Platform.BILIBILI) runCatching { PlatformLoginSheet.biliCookies(context) }.getOrNull() else null
             val stream = withContext(Dispatchers.IO) {
                 val cookie = runCatching { jar?.getCookie("https://api.live.bilibili.com/") }.getOrNull()
                 RoomResolver.resolve(target, quality, cookie)
@@ -496,7 +510,7 @@ class RootStageContainer(
         refreshListsQueued = false
         stageExpandSpring.cancel()
         delayOverlay.close(false)
-        loginSheet.teardownWebView()
+        loginSheetRef?.teardownWebView()
         removeCallbacks(autoHideControls)
         resetProbe(null)
         stageView.release()
@@ -525,6 +539,8 @@ class RootStageContainer(
 
     init {
         setWillNotDraw(false)
+        Sfx.init(context)
+        soundFxEnabled = Sfx.isEnabled(context)
         isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         stageView.onPlaying = { id ->
@@ -571,7 +587,7 @@ class RootStageContainer(
             }
         }
         stageView.cookieProvider = { source ->
-            val jar = runCatching { loginSheet.cookiesFor(source.platform) }.getOrNull()
+            val jar = runCatching { PlatformLoginSheet.cookiesFor(context, source.platform) }.getOrNull()
             val url = when (source.platform) {
                 Platform.BILIBILI -> "https://api.live.bilibili.com/"
                 Platform.DOUYU -> "https://www.douyu.com/"
@@ -583,7 +599,10 @@ class RootStageContainer(
         // 0. Build Flagship Lobby
         lobbyView = LobbyView(
             context = context,
-            onToggleLightDark = onToggleLightDark,
+            onToggleLightDark = {
+                Sfx.tick()
+                onToggleLightDark()
+            },
             onOpenSettings = { openSettingsSheet() },
             onLaunchOfficial = { launchDefaultOrOfficialStage() },
             onLaunchGroup = { group -> launchGroupIntoStage(group) },
@@ -603,7 +622,10 @@ class RootStageContainer(
         // Mini-Player floating above Lobby bottom when Stage is minimized
         miniPlayer.apply {
             visibility = GONE
-            onExpand = { expandStage(true) }
+            onExpand = {
+                Sfx.fold()
+                expandStage(true)
+            }
             onTogglePause = {
                 stageView.setPlaybackPaused(!stageView.userPaused)
                 syncPlaybackButtons()
@@ -631,6 +653,7 @@ class RootStageContainer(
 
         collapseBtn = makeStageIconButton(collapseIcon) {
             Haptics.tick(it)
+            Sfx.fold()
             if (isLandscape) onToggleLandscape() else expandStage(false)
         }
         collapseBtn.contentDescription = "收起"
@@ -727,12 +750,19 @@ class RootStageContainer(
             notifyChromeState()
         }
         delayOverlay.onSelectTier = { next ->
+            if (next != delayTier) Sfx.tick()
             delayTier = next
             syncStageChrome(animate = true)
         }
         addView(delayOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        rosterSheet = RosterBottomSheet(
+        // Sheets are attached lazily through the accessors above.
+
+        syncLobbyAndRoster()
+    }
+
+    private fun buildRosterBottomSheet(): RosterBottomSheet {
+        val sheet = RosterBottomSheet(
             context = context,
             onToggleStageCaster = { entry -> toggleCasterInStage(entry) },
             onToggleFavorite = ::toggleFavorite,
@@ -779,9 +809,15 @@ class RootStageContainer(
                 notifyChromeState()
             }
         }
-        addView(rosterSheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        sheet.applyPalette(palette)
+        sheet.setBottomInset(systemInsets.bottom)
+        sheet.setData(catalog, groups, stageSources.mapTo(HashSet()) { it.id })
+        return sheet
+    }
 
-        groupEditorSheet = GroupEditorSheet(
+    private fun buildGroupEditorSheet(): GroupEditorSheet {
+        val sheet = GroupEditorSheet(
             context = context,
             onSaveGroup = { editingId, rawName, memberIds, prefsMap ->
                 saveGroupFromEditor(editingId, rawName, memberIds, prefsMap)
@@ -794,9 +830,15 @@ class RootStageContainer(
                 notifyChromeState()
             }
         }
-        addView(groupEditorSheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        sheet.applyPalette(palette)
+        sheet.setBottomInset(systemInsets.bottom)
+        return sheet
+    }
 
-        settingsSheet = SettingsSheet(
+
+    private fun buildSettingsSheet(): SettingsSheet {
+        val sheet = SettingsSheet(
             context = context,
             onThemeModeChanged = { mode -> onThemeModeSelected(mode) },
             onQualityChanged = { q ->
@@ -809,6 +851,13 @@ class RootStageContainer(
             onCutHapticChanged = { enabled ->
                 cutHapticEnabled = enabled
                 prefs.edit().putBoolean("haptics", enabled).apply()
+                Sfx.tick()
+            },
+            onSoundFxChanged = { enabled ->
+                soundFxEnabled = enabled
+                Sfx.setEnabled(context, enabled)
+                Sfx.setMuted(stageView.muted || !enabled)
+                if (enabled) Sfx.tick()
             },
             onOpenPlatformLogin = { platform ->
                 settingsSheet.dismiss()
@@ -822,7 +871,7 @@ class RootStageContainer(
                 notifyChromeState()
             },
             onCheckUpdate = {
-                linkBar.show("当前 v0.1.0-beta.1", "", 2200L) {}
+                linkBar.show("当前 ${AppVersion.label(context)}", "", 2200L) {}
             },
             onExportTimeline = {
                 settingsSheet.dismiss()
@@ -846,9 +895,15 @@ class RootStageContainer(
             elevation = Metrics.dpF(context, 26f)
             onDismissed = { notifyChromeState() }
         }
-        addView(settingsSheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        sheet.applyPalette(palette)
+        sheet.setBottomInset(systemInsets.bottom)
+        return sheet
+    }
 
-        loginSheet = PlatformLoginSheet(
+
+    private fun buildPlatformLoginSheet(): PlatformLoginSheet {
+        val sheet = PlatformLoginSheet(
             context = context,
             onLoginDetected = { platform ->
                 settingsSheet.setPlatformSignedIn(platform, true, palette)
@@ -858,12 +913,13 @@ class RootStageContainer(
             elevation = Metrics.dpF(context, 28f)
             onDismissed = { teardownWebView(); notifyChromeState() }
         }
-        addView(loginSheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-
-        syncLobbyAndRoster()
+        addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        sheet.applyPalette(palette)
+        sheet.setBottomInset(systemInsets.bottom)
+        return sheet
     }
 
-    fun canEnterPiP() = isStageExpanded() && playingId != null && !stageView.userPaused && !loginSheet.isOpened
+    fun canEnterPiP() = isStageExpanded() && playingId != null && !stageView.userPaused && loginSheetRef?.isOpened != true
 
     fun syncPlaybackButtons() {
         playbackButton.setImageDrawable(if (stageView.userPaused) playIcon else pauseIcon)
@@ -909,10 +965,10 @@ class RootStageContainer(
         floatingDock.applyPalette(newPalette)
         linkBar.applyPalette(newPalette)
         delayOverlay.applyPalette(newPalette)
-        rosterSheet.applyPalette(newPalette)
-        groupEditorSheet.applyPalette(newPalette)
-        settingsSheet.applyPalette(newPalette)
-        loginSheet.applyPalette(newPalette)
+        rosterSheetRef?.applyPalette(newPalette)
+        groupEditorSheetRef?.applyPalette(newPalette)
+        settingsSheetRef?.applyPalette(newPalette)
+        loginSheetRef?.applyPalette(newPalette)
         rowPool.forEach { it.applyPalette(newPalette) }
         quickBackground.setColor(newPalette.surface)
         quickRows.forEach { it.applyPalette(newPalette) }
@@ -923,10 +979,10 @@ class RootStageContainer(
     fun applySystemInsets(insets: Insets) {
         systemInsets = insets
         lobbyView.setSystemPadding(insets.top, insets.bottom)
-        rosterSheet.setBottomInset(insets.bottom)
-        groupEditorSheet.setBottomInset(insets.bottom)
-        settingsSheet.setBottomInset(insets.bottom)
-        loginSheet.setBottomInset(insets.bottom)
+        rosterSheetRef?.setBottomInset(insets.bottom)
+        groupEditorSheetRef?.setBottomInset(insets.bottom)
+        settingsSheetRef?.setBottomInset(insets.bottom)
+        loginSheetRef?.setBottomInset(insets.bottom)
         requestLayout()
     }
 
@@ -935,10 +991,10 @@ class RootStageContainer(
         inPiP = enabled
         if (enabled) {
             delayOverlay.close(false)
-            rosterSheet.dismiss()
-            groupEditorSheet.dismiss()
-            settingsSheet.dismiss()
-            loginSheet.dismiss()
+            rosterSheetRef?.dismiss()
+            groupEditorSheetRef?.dismiss()
+            settingsSheetRef?.dismiss()
+            loginSheetRef?.dismiss()
             if (hasSession) {
                 stageExpandSpring.cancel()
                 stageExpand = 1f
@@ -946,6 +1002,7 @@ class RootStageContainer(
             }
         }
         updateStageChromeVisibility()
+        updateSfxGate()
         requestLayout()
     }
 
@@ -978,6 +1035,7 @@ class RootStageContainer(
 
     private fun setLandscapeDrawerOpen(open: Boolean, velocity: Float = 0f) {
         if (!isLandscape || inPiP) return
+        if (landscapeDrawerOpen != open) Sfx.fold()
         landscapeDrawerOpen = open
         consoleScroll.visibility = VISIBLE
         landscapeDrawerSpring.cancel()
@@ -1029,6 +1087,7 @@ class RootStageContainer(
                     }
                     if (catalog.none { it.id == entry.id }) catalog.add(entry)
                     toggleCasterInStage(entry)
+                    Sfx.confirm()
                 } else cutToCaster(entry.id)
                 expandStage(true)
             }
@@ -1037,10 +1096,10 @@ class RootStageContainer(
 
     fun hasActiveBackTarget(): Boolean {
         return delayOverlay.isOpened ||
-            loginSheet.isOpened ||
-            groupEditorSheet.isOpened ||
-            settingsSheet.isOpened ||
-            rosterSheet.isOpened ||
+            loginSheetRef?.isOpened == true ||
+            groupEditorSheetRef?.isOpened == true ||
+            settingsSheetRef?.isOpened == true ||
+            rosterSheetRef?.isOpened == true ||
             landscapeDrawerOpen ||
             stageExpand > 0.5f
     }
@@ -1050,17 +1109,17 @@ class RootStageContainer(
             delayOverlay.isOpened -> {
                 delayOverlay.close(true); true
             }
-            loginSheet.isOpened -> {
-                loginSheet.dismiss(); true
+            loginSheetRef?.isOpened == true -> {
+                Sfx.fold(); loginSheetRef?.dismiss(); true
             }
-            groupEditorSheet.isOpened -> {
-                groupEditorSheet.dismiss(); true
+            groupEditorSheetRef?.isOpened == true -> {
+                Sfx.fold(); groupEditorSheetRef?.dismiss(); true
             }
-            settingsSheet.isOpened -> {
-                settingsSheet.dismiss(); true
+            settingsSheetRef?.isOpened == true -> {
+                Sfx.fold(); settingsSheetRef?.dismiss(); true
             }
-            rosterSheet.isOpened -> {
-                rosterSheet.dismiss(); true
+            rosterSheetRef?.isOpened == true -> {
+                Sfx.fold(); rosterSheetRef?.dismiss(); true
             }
             isLandscape && landscapeDrawerOpen -> {
                 setLandscapeDrawerOpen(false); true
@@ -1174,6 +1233,7 @@ class RootStageContainer(
     }
 
     private fun applyStageTransition() {
+        updateSfxGate()
         val h = height.toFloat()
         if (h <= 0f) return
         if ((lobbyView.visibility == INVISIBLE) != (stageExpand >= 1f)) invalidate()
@@ -1207,14 +1267,19 @@ class RootStageContainer(
 
     private fun openRosterSheet() {
         delayOverlay.close(true)
+        Sfx.fold()
+        rosterSheet.setData(catalog, groups, stageSources.mapTo(HashSet()) { it.id })
         rosterSheet.open()
         notifyChromeState()
     }
 
     private fun openSettingsSheet() {
         delayOverlay.close(true)
-        Platform.entries.forEach { settingsSheet.setPlatformSignedIn(it, loginSheet.signedIn(it), palette) }
-        settingsSheet.syncState(currentThemeMode(), qualityIndex, cutHapticEnabled)
+        Sfx.fold()
+        Platform.entries.forEach {
+            settingsSheet.setPlatformSignedIn(it, PlatformLoginSheet.signedIn(context, it), palette)
+        }
+        settingsSheet.syncState(currentThemeMode(), qualityIndex, cutHapticEnabled, soundFxEnabled)
         settingsSheet.open()
         notifyChromeState()
     }
@@ -1240,12 +1305,14 @@ class RootStageContainer(
 
     private fun openGroupCreate() {
         delayOverlay.close(true)
+        Sfx.fold()
         groupEditorSheet.openCreate(catalog, SystemRoster.nextGroupName(groups))
         notifyChromeState()
     }
 
     private fun openGroupEdit(group: CasterGroup) {
         delayOverlay.close(true)
+        Sfx.fold()
         groupEditorSheet.openEdit(catalog, group)
         notifyChromeState()
     }
@@ -1279,6 +1346,7 @@ class RootStageContainer(
             if (changed) rebuildConsoleRows(animate = true)
         }
         syncLobbyAndRoster()
+        Sfx.confirm()
         linkBar.show("已保存 ${saved.name}", "", 2400L) {}
         return null
     }
@@ -1378,7 +1446,14 @@ class RootStageContainer(
         syncStageChrome(animate = true)
     }
 
+    private fun updateSfxGate() {
+        Sfx.setMuted(stageView.muted || !soundFxEnabled)
+        // Playback continues in the floating mini-player above the lobby.
+        Sfx.setProgramAudible(playingId != null && !stageView.userPaused && !stageView.muted)
+    }
+
     private fun syncStageChrome(animate: Boolean) {
+        updateSfxGate()
         requestPlayback()
         val singleDirect = stageSources.size <= 1
         val pillTargetId = if (stageView.isHoldingActive && !stageView.userPaused) {
@@ -1426,7 +1501,7 @@ class RootStageContainer(
     private fun syncLobbyAndRoster() {
         val stageIds = stageSources.mapTo(HashSet()) { it.id }
         lobbyView.updateData(catalog, groups, stageIds, hasSession, playingId ?: activeCasterId)
-        rosterSheet.setData(catalog, groups, stageIds)
+        rosterSheetRef?.setData(catalog, groups, stageIds)
     }
 
     private fun rebuildConsoleRows(animate: Boolean) {
@@ -1553,6 +1628,7 @@ class RootStageContainer(
 
     private fun toggleFavorite(entry: RosterEntry) {
         entry.isFavorite = !entry.isFavorite
+        if (entry.isFavorite) Sfx.confirm()
         val saved = prefs.edit().putBoolean(entry.id, entry.isFavorite)
         if (entry.isFavorite) saved.putString("room.${entry.id}", entry.roomUrl)
         else saved.remove("room.${entry.id}")
@@ -1807,10 +1883,10 @@ class RootStageContainer(
             MeasureSpec.makeMeasureSpec(Metrics.dp(context, 60f), MeasureSpec.EXACTLY),
         )
         delayOverlay.measure(fullW, fullH)
-        rosterSheet.measure(fullW, fullH)
-        groupEditorSheet.measure(fullW, fullH)
-        settingsSheet.measure(fullW, fullH)
-        loginSheet.measure(fullW, fullH)
+        rosterSheetRef?.measure(fullW, fullH)
+        groupEditorSheetRef?.measure(fullW, fullH)
+        settingsSheetRef?.measure(fullW, fullH)
+        loginSheetRef?.measure(fullW, fullH)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1884,10 +1960,10 @@ class RootStageContainer(
         }
 
         delayOverlay.layout(0, 0, w, h)
-        rosterSheet.layout(0, 0, w, h)
-        groupEditorSheet.layout(0, 0, w, h)
-        settingsSheet.layout(0, 0, w, h)
-        loginSheet.layout(0, 0, w, h)
+        rosterSheetRef?.layout(0, 0, w, h)
+        groupEditorSheetRef?.layout(0, 0, w, h)
+        settingsSheetRef?.layout(0, 0, w, h)
+        loginSheetRef?.layout(0, 0, w, h)
         applyStageTransition()
     }
 }

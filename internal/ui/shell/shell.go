@@ -22,6 +22,7 @@ func View(st *State) {
 	ui.OnCleanup(cancel)
 	st.Theme.Bind(c)
 	bindSettings(c, st)
+	ui.Effect(func() { st.diagOn.Store(st.diagnostics.Get()) })
 
 	nav := sceneMotion(st)
 	// A temporary resync keeps the last frame. A terminal loss returns to
@@ -96,6 +97,12 @@ func View(st *State) {
 		stopFullExitTimer()
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		// Text fields and inline editors exit first; a second Escape then
+		// dismisses the popover, dock, dialog or page in order.
+		if c.FocusTakesText() {
+			c.Blur()
+			return
+		}
 		switch {
 		case st.versionOpen.Peek():
 			st.versionOpen.Set(false)
@@ -116,19 +123,19 @@ func View(st *State) {
 		case st.Page.Peek() == Specimen:
 			st.setPage(About)
 		case st.Page.Peek() == Stage && st.InspectorOpen.Peek():
-			st.InspectorOpen.Set(false)
+			st.setDock(false, true)
 		case st.Page.Peek() != Home:
 			st.setPage(Home)
 		}
 	})
 	ui.Shortcut(0, ui.KeyF11, func() {
-		if st.Page.Peek() == Stage && (nav.stage.Peek() >= 1 || st.FullScreen.Peek()) {
+		if st.stageShortcutAllowed(c) && (nav.stage.Peek() >= 1 || st.FullScreen.Peek()) {
 			st.fullscreen(!st.FullScreen.Peek())
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyB, func() {
-		if st.Page.Peek() == Stage && !st.FullScreen.Peek() {
-			st.InspectorOpen.Update(func(open bool) bool { return !open })
+		if st.stageShortcutAllowed(c) && !st.FullScreen.Peek() {
+			st.setDock(!st.InspectorOpen.Peek(), true)
 		}
 	})
 
@@ -173,6 +180,9 @@ func View(st *State) {
 				at = st.DragPoint()
 			}
 			st.dropAt.Set(at)
+			// A drop can supersede a pending text submission. Its callback
+			// will no longer run to release the field's busy indicator.
+			st.cancelImports()
 			submitLinks(c, ctx, st, raw, func(key string) {
 				if key == "" {
 					return
@@ -224,7 +234,7 @@ func View(st *State) {
 func bindSettings(c *ui.Context, st *State) {
 	current := func() config.InterfaceSettings {
 		a := st.Theme.Settings.Get()
-		return config.InterfaceSettings{Accent: int(a.Accent), FontSize: a.UIFontSize, ClipboardOff: !st.ClipboardWatch.Get(), HideDock: !st.AutoDock.Get(), Diagnostics: st.diagnostics.Get()}
+		return config.InterfaceSettings{Accent: int(a.Accent), FontSize: a.UIFontSize, ClipboardOff: !st.ClipboardWatch.Get(), HideDock: !st.AutoDock.Get(), Diagnostics: st.diagnostics.Get(), SoundOff: !st.SoundFX.Get()}
 	}
 	var reverting bool
 	ui.Watch(current, func(next, prev config.InterfaceSettings) {
@@ -246,6 +256,7 @@ func bindSettings(c *ui.Context, st *State) {
 			st.ClipboardWatch.Set(!prev.ClipboardOff)
 			st.AutoDock.Set(!prev.HideDock)
 			st.diagnostics.Set(prev.Diagnostics)
+			st.SoundFX.Set(!prev.SoundOff)
 			saveError(c, err)
 		}
 	})

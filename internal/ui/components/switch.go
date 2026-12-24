@@ -9,7 +9,7 @@ import (
 
 // Switch builds Intercut's disciplined 34x20/14 pill toggle on ui.SwitchBase
 // with spring thumb travel, tactile press stretch, and Oklab color interpolation.
-func Switch(st *theme.Store, on *ui.Signal[bool], label string) ui.Element {
+func Switch(st *theme.Store, on *ui.Signal[bool], label string, onUserChange ...func()) ui.Element {
 	const (
 		trackW float32 = 34
 		trackH float32 = 20
@@ -34,15 +34,21 @@ func Switch(st *theme.Store, on *ui.Signal[bool], label string) ui.Element {
 		).
 		Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
+			m := st.Controls.Get()
 			bg := p.Element.Pressed
 			if on.Get() {
 				bg = p.Accent.Foreground
 			}
+			slop := max(float32(4), (m.Height-trackH)/2)
 			return s.Of(
 				s.Background(bg),
+				s.HitSlop(slop),
 				s.FocusVisible(s.BorderWidth(theme.Rim), s.BorderColor(p.Border.Focused)),
 			)
 		}))
+	if len(onUserChange) > 0 && onUserChange[0] != nil {
+		sw.OnChange(onUserChange[0])
+	}
 
 	return sw.Children(func() {
 		ui.Box().Style(
