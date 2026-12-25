@@ -13,7 +13,7 @@ import (
 
 func TestDockPresenceBlocksOfflineAndRefreshesSelection(t *testing.T) {
 	st, tt := standbyTester(640, 500, true)
-	replies := make(chan platform.Presence, 1)
+	replies := make(chan platform.Presence)
 	st.CheckRoom = func(ctx context.Context, _ platform.Source) platform.Presence {
 		select {
 		case result := <-replies:
@@ -31,15 +31,31 @@ func TestDockPresenceBlocksOfflineAndRefreshesSelection(t *testing.T) {
 	}
 	click(t, tt, "展开导播舱")
 	tt.Advance(time.Second)
+	hasExact := func(text string) bool {
+		return slices.Contains(tt.Texts(), text)
+	}
 	wait := func(text string) {
 		t.Helper()
-		for end := time.Now().Add(time.Second); !tt.HasText(text) && time.Now().Before(end); {
+		for end := time.Now().Add(time.Second); !hasExact(text) && time.Now().Before(end); {
 			time.Sleep(time.Millisecond)
 			tt.Frame()
 		}
-		if !tt.HasText(text) {
+		if !hasExact(text) {
 			t.Fatal(text, tt.Texts())
 		}
+	}
+	send := func(status platform.Presence) {
+		t.Helper()
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+			select {
+			case replies <- status:
+				return
+			default:
+				time.Sleep(time.Millisecond)
+				tt.Frame()
+			}
+		}
+		t.Fatalf("check did not receive %v", status)
 	}
 	blocked := func() {
 		t.Helper()
@@ -55,19 +71,22 @@ func TestDockPresenceBlocksOfflineAndRefreshesSelection(t *testing.T) {
 	}
 	wait("检测中")
 	blocked()
-	replies <- platform.Offline
+	send(platform.Offline)
 	wait("未开播")
 	blocked()
 	standbyPreview(t, tt, "offline")
 	click(t, tt, "刷新开播状态")
-	replies <- platform.Unknown
+	send(platform.Unknown)
 	wait("状态未知")
 	blocked()
 	click(t, tt, "刷新开播状态")
-	replies <- platform.Online
-	for end := time.Now().Add(time.Second); tt.HasText("检测中") && time.Now().Before(end); {
+	send(platform.Online)
+	for end := time.Now().Add(time.Second); (hasExact("检测中") || hasExact("未开播") || hasExact("状态未知")) && time.Now().Before(end); {
 		time.Sleep(time.Millisecond)
 		tt.Frame()
+	}
+	if hasExact("检测中") || hasExact("未开播") || hasExact("状态未知") {
+		t.Fatal("online status not applied", tt.Texts())
 	}
 	click(t, tt, "本场 MzQing")
 	tt.Advance(time.Second)
@@ -79,7 +98,7 @@ func TestDockPresenceBlocksOfflineAndRefreshesSelection(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	click(t, tt, "刷新开播状态")
-	replies <- platform.Offline
+	send(platform.Offline)
 	wait("未开播")
 	blocked()
 }

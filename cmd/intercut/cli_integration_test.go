@@ -96,10 +96,29 @@ func TestCLIRecentExportAndHighlightNoEvent(t *testing.T) {
 
 	// The ordinary recent replay path keeps working unchanged.
 	recent := filepath.Join(work, "recent")
-	code, output := runCLI(t, exe, work, 30*time.Second,
-		"-config", cfg, "-silent", "-export-replay", recent, "-clip-length", "1s", "-clip-at", "2s")
+	tracePath := filepath.Join(work, "recent-trace.jsonl")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe,
+		"-config", cfg, "-silent", "-trace", tracePath, "-export-replay", recent, "-clip-length", "1s", "-clip-at", "2s")
+	cmd.Dir = work
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		traceRaw, _ := os.ReadFile(tracePath)
+		t.Fatalf("recent export timed out: output=%s\ntrace=%s", out, traceRaw)
+	}
+	code := 0
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		} else {
+			t.Fatalf("run recent export: %v: %s", err, out)
+		}
+	}
+	output := string(out)
 	if code != 0 {
-		t.Fatalf("recent export failed: %s", output)
+		traceRaw, _ := os.ReadFile(tracePath)
+		t.Fatalf("recent export failed: %s\ntrace=%s", output, traceRaw)
 	}
 	raw, err := os.ReadFile(filepath.Join(recent, "timeline.json"))
 	if err != nil {
