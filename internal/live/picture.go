@@ -102,7 +102,8 @@ func (s *Session) warmPicture(v *slot) {
 		defer close(v.video)
 		nextProbe := v.videoAt
 		var gray []byte
-		err := ingest.DecodeVideo(ctx, s.opts.FFmpeg, visual, true, false, func(f ingest.Frame) bool {
+		var emitted bool
+		yield := func(f ingest.Frame) bool {
 			if f.PTS < v.videoAt-ingest.Clock/15 {
 				return true
 			}
@@ -124,16 +125,35 @@ func (s *Session) warmPicture(v *slot) {
 			case <-ctx.Done():
 				return false
 			case v.video <- f:
+				emitted = true
 				v.videoThrough.Store(f.PTS)
 				if f.Image != nil && f.PTS <= v.videoAt {
 					v.videoReady.Store(true)
 				}
 				return true
 			}
-		})
+		}
+		hardware := !s.noHWDecode.Load()
+		err := ingest.DecodeVideo(ctx, s.opts.FFmpeg, visual, hardware, false, yield)
+		if err != nil && hardware && !emitted && ctx.Err() == nil {
+			// Fall back to software decoding when D3D11VA is unavailable
+			// (headless VMs, remote desktop, unsupported drivers or codecs).
+			s.noHWDecode.Store(true)
+			hardware = false
+			s.event("video_fallback", "source", v.source.profile.ID, "from", "D3D11VA", "to", "software", "message", err.Error())
+			if swCursor, openErr := v.source.ring.Open(ctx, v.track.lane.epoch, v.videoAt); openErr == nil {
+				err = ingest.DecodeVideo(ctx, s.opts.FFmpeg, swCursor, false, false, yield)
+			} else {
+				err = openErr
+			}
+		}
 		if err != nil && ctx.Err() == nil {
 			v.failed.Store(true)
-			s.sourceError(v.source, "D3D11VA", err)
+			stage := "D3D11VA"
+			if !hardware {
+				stage = "software"
+			}
+			s.sourceError(v.source, stage, err)
 		}
 	})
 }

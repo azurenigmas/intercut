@@ -78,6 +78,7 @@ type Session struct {
 	heard             atomic.Int64
 	renderedTo        atomic.Int64
 	ready             atomic.Bool
+	noHWDecode        atomic.Bool
 	restart           chan chan struct{}
 	generation        atomic.Uint64
 	done              chan struct{}
