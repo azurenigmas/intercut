@@ -198,6 +198,9 @@ func ScrollFadeEdge(st *theme.Store, bottom, hard bool, height float32) ui.Eleme
 			bg := p.Stage.Panel
 			if !p.StageControls {
 				bg = p.Surface.Elevated
+				if !p.Dark {
+					bg = p.Surface.Background
+				}
 			}
 			return glass.ScrollEdge{
 				Hard:       hard,

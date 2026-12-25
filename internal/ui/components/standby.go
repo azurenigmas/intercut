@@ -32,6 +32,10 @@ func StandbyCard(st *theme.Store, accentGlow func() bool, body func()) ui.Elemen
 
 			topCol := p.Stage.Panel.Mix(p.Stage.Text, 0.03)
 			botCol := p.Stage.Panel
+			if !p.Dark {
+				topCol = p.Stage.Highlight
+				botCol = p.Stage.Panel
+			}
 			if glow {
 				topCol = topCol.Mix(p.Accent.Muted, 0.16)
 			}
@@ -40,6 +44,13 @@ func StandbyCard(st *theme.Store, accentGlow func() bool, body func()) ui.Elemen
 				rim = p.Accent.Foreground.Alpha(0.26)
 			}
 
+			shadow := s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.22)})
+			if !p.Dark {
+				shadow = s.Shadow(
+					s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(24, 24, 22, 0.08)},
+					s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.04)},
+				)
+			}
 			return s.Of(
 				s.Radius(rad),
 				ui.GradientFill(ui.LinearGradient{
@@ -48,7 +59,7 @@ func StandbyCard(st *theme.Store, accentGlow func() bool, body func()) ui.Elemen
 					Angle: 168,
 				}),
 				s.BorderColor(rim),
-				s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(0, 0, 0, 0.22)}),
+				shadow,
 				s.TextColor(p.Stage.Text),
 			)
 		}),
@@ -80,6 +91,9 @@ func StandbyCard(st *theme.Store, accentGlow func() bool, body func()) ui.Elemen
 			}, 0)
 
 			specCol := pal.Stage.Text.Alpha(0.10)
+			if !pal.Dark {
+				specCol = pal.Stage.Highlight.Alpha(0.92)
+			}
 			if glow {
 				specCol = pal.Accent.Foreground.Alpha(0.42)
 			}
@@ -273,6 +287,7 @@ func StandbyChip(st *theme.Store, label, tooltip string, accent func() bool, onC
 			s.Padding(0, theme.Space04),
 			s.Cursor(s.CursorPointer),
 			s.Pressed(s.Scale(0.98)),
+			s.Disabled(s.Cursor(s.CursorDefault)),
 			s.NoShrink(true),
 			ui.Animate(motion.Control),
 			s.Dynamic(func() s.Attr {
@@ -280,7 +295,7 @@ func StandbyChip(st *theme.Store, label, tooltip string, accent func() bool, onC
 				m := st.Controls.Get()
 				sz := st.Settings.Get().UIFontSize
 				rest := float32(0.7)
-				if accent != nil && accent() {
+				if !p.Dark || (accent != nil && accent()) {
 					rest = 1
 				}
 				return s.Of(

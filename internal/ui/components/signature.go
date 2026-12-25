@@ -18,6 +18,8 @@ func Signature(st *theme.Store, progress *ui.Memo[float32], label string, enable
 		}
 		return pal.Text.Heading
 	}, motion.GlideColor(motion.Normal))
+	position := float32(1)
+	var color s.Color
 	var path ui.Path
 	var el ui.Element
 	if enter == nil {
@@ -33,14 +35,9 @@ func Signature(st *theme.Store, progress *ui.Memo[float32], label string, enable
 			return
 		}
 		x, y := r.X+(r.W-318*k)/2, r.Y+(r.H-104*k)/2
-		position := float32(1)
-		if progress != nil {
-			position = progress.Peek()
-		}
 		if position <= 0 {
 			return
 		}
-		color := ink.Peek()
 		begin := func(a, b float32) { path.Reset().MoveTo(x+k*a, y+k*b) }
 		curve := func(a, b, c, d, e, f float32) { path.CubeTo(x+k*a, y+k*b, x+k*c, y+k*d, x+k*e, y+k*f) }
 		last := float32(0)
@@ -121,9 +118,11 @@ func Signature(st *theme.Store, progress *ui.Memo[float32], label string, enable
 	})
 	ui.Effect(func() {
 		if progress != nil {
-			progress.Get()
+			position = progress.Get()
+		} else {
+			position = 1
 		}
-		ink.Get()
+		color = ink.Get()
 		el.Repaint()
 	})
 	return el

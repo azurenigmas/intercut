@@ -14,7 +14,12 @@ func titleBar(st *State) {
 		ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Right(0), s.Left(0), s.Top(0),
 			s.Height(func() s.Length { return s.Px(2 * bar.Get().Height) }),
 			s.Dynamic(func() s.Attr {
-				return ui.GradientFill(ui.LinearGradient{From: st.Theme.Palette.Get().Surface.VideoWell.Alpha(.78), To: s.Transparent, Angle: 180})
+				pal := st.Theme.Palette.Get()
+				scrim := pal.Surface.VideoWell.Alpha(.78)
+				if !pal.Dark {
+					scrim = pal.Surface.VideoWell.Alpha(.64)
+				}
+				return ui.GradientFill(ui.LinearGradient{From: scrim, To: s.Transparent, Angle: 180})
 			}))
 	})
 }

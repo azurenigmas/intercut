@@ -26,9 +26,47 @@ func settingsGroup(delay time.Duration, fn func()) {
 	).Children(fn)
 }
 
+func appearanceIndex(a theme.Appearance) int {
+	if a == theme.Daybreak {
+		return 1
+	}
+	return 0
+}
+
 func appearanceSettings(st *State) {
 	components.SectionHeader(st.Theme, "外观", "")
 	components.InsetWell(st.Theme, func() {
+		appIdx := ui.NewSignal(appearanceIndex(st.Theme.Settings.Peek().Appearance))
+		ui.Watch(appIdx.Get, func(i, prev int) {
+			if i == prev {
+				return
+			}
+			next := theme.Starfield
+			if i == 1 {
+				next = theme.Daybreak
+			}
+			st.Theme.SetAppearance(next)
+		})
+		// Sync back even when a failed save rolls Settings back inside the
+		// same reactive flush cycle (where Watch would see next == prev).
+		// A nil equal mirrors Effect's run-on-change semantics while still
+		// writing from a watch apply, not an owned effect scope.
+		ui.WatchFunc(func() int {
+			return appearanceIndex(st.Theme.Settings.Get().Appearance)
+		}, func(idx, _ int) {
+			if idx != appIdx.Peek() {
+				appIdx.Set(idx)
+			}
+		}, nil)
+		components.SettingRow(st.Theme, "外观主题", "在深色暗房与暖白晨曦之间切换", func() {
+			components.Segmented(st.Theme, appIdx, "外观主题", []components.SegmentItem{
+				{Label: "深色", Icon: icons.Moon},
+				{Label: "浅色", Icon: icons.Sun},
+			}, false, st.sfxTick)
+		})
+
+		components.HairlineH(st.Theme)
+
 		components.SettingRow(st.Theme, "强调色", "应用于首页、控件与选中状态", func() {
 			components.AccentSwatches(st.Theme, st.sfxTick)
 		})

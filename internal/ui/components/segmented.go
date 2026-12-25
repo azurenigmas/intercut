@@ -56,12 +56,16 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			pad := m.Space(theme.Space02)
+			trackBg := p.Surface.Inset
+			if !p.Dark && !p.StageControls {
+				trackBg = p.Text.Heading.Alpha(0.06).Over(p.Surface.Inset)
+			}
 			attr := s.Of(
 				s.Height(m.Height),
 				s.Padding(pad),
 				s.Gap(pad),
 				s.Radius(m.ButtonRadius(m.Height)),
-				s.Background(p.Surface.Inset),
+				s.Background(trackBg),
 				s.BorderColor(p.Border.Subtle),
 			)
 			if compact {
@@ -96,7 +100,11 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 					active := isActive()
 					ink := p.Text.Muted
 					if active {
-						ink = p.Text.OnInverse
+						if p.Dark || p.StageControls {
+							ink = p.Text.OnInverse
+						} else {
+							ink = p.Text.Heading
+						}
 					}
 					textRole := theme.TextSmall
 					px := theme.Space10
@@ -147,11 +155,29 @@ func segmented(st *theme.Store, selected *ui.Signal[int], label string, items []
 							innerPad := m.Space(theme.Space02) + theme.Rim
 							innerR := m.Concentric(m.ButtonRadius(m.Height), innerPad)
 							if p.StageControls {
+								if !p.Dark {
+									return s.Of(
+										s.Radius(innerR),
+										s.Background(p.Stage.Highlight),
+										s.BorderWidth(theme.Rim),
+										s.BorderColor(p.Accent.Foreground.Alpha(0.45)),
+										s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.09)}),
+									)
+								}
 								return s.Of(
 									s.Radius(innerR),
 									s.Background(p.Stage.Hover.Mix(p.Accent.Foreground, 0.22)),
 									s.BorderWidth(theme.Rim),
 									s.BorderColor(p.Stage.Outline.Mix(p.Accent.Foreground, 0.28)),
+								)
+							}
+							if !p.Dark {
+								return s.Of(
+									s.Radius(innerR),
+									s.Background(p.Surface.Elevated),
+									s.BorderWidth(theme.Rim),
+									s.BorderColor(p.Accent.Foreground.Alpha(0.45)),
+									s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.08)}),
 								)
 							}
 							return s.Of(
@@ -209,6 +235,8 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 			bg := p.Surface.Inset
 			if p.StageControls {
 				bg = p.Stage.Track
+			} else if !p.Dark {
+				bg = p.Text.Heading.Alpha(0.06).Over(p.Surface.Inset)
 			}
 			h := m.Height + 2*m.Space(1)
 			return s.Of(
@@ -282,11 +310,29 @@ func GlassSegmented(st *theme.Store, selected *ui.Signal[int], label string, ite
 								p := st.Palette.Get()
 								innerH := st.Controls.Get().Height - 2*st.Controls.Get().Space(1)
 								if p.StageControls {
+									if !p.Dark {
+										return s.Of(
+											s.Radius(innerH/2),
+											s.Background(p.Stage.Highlight),
+											s.BorderWidth(theme.Rim),
+											s.BorderColor(p.Accent.Foreground.Alpha(0.45)),
+											s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.09)}),
+										)
+									}
 									return s.Of(
 										s.Radius(innerH/2),
 										s.Background(p.Stage.Text.Alpha(0.11).Mix(p.Accent.Foreground, 0.10)),
 										s.BorderWidth(theme.Rim),
 										s.BorderColor(p.Stage.Text.Alpha(0.13)),
+									)
+								}
+								if !p.Dark {
+									return s.Of(
+										s.Radius(innerH/2),
+										s.Background(p.Surface.Elevated),
+										s.BorderWidth(theme.Rim),
+										s.BorderColor(p.Accent.Foreground.Alpha(0.45)),
+										s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.08)}),
 									)
 								}
 								return s.Of(
@@ -380,9 +426,26 @@ func SoftPills(st *theme.Store, selected *ui.Signal[int], label string, items []
 								p := st.Palette.Get()
 								h := st.Controls.Get().InlineHeight
 								if p.StageControls {
+									if !p.Dark {
+										return s.Of(
+											s.Radius(h/2),
+											s.Background(p.Stage.Highlight),
+											s.BorderWidth(theme.Rim),
+											s.BorderColor(p.Accent.Foreground.Alpha(0.42)),
+										)
+									}
 									return s.Of(
 										s.Radius(h/2),
 										s.Background(p.Stage.Text.Alpha(0.09)),
+									)
+								}
+								if !p.Dark {
+									return s.Of(
+										s.Radius(h/2),
+										s.Background(p.Surface.Elevated),
+										s.BorderWidth(theme.Rim),
+										s.BorderColor(p.Accent.Foreground.Alpha(0.42)),
+										s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(24, 24, 22, 0.06)}),
 									)
 								}
 								return s.Of(
@@ -429,7 +492,7 @@ func segmentCount(st *theme.Store, countFn func() string, isActive func() bool, 
 					p := st.Palette.Get()
 					sz := st.Settings.Get().UIFontSize
 					col := p.Text.Muted
-					if subdued {
+					if subdued && p.Dark {
 						col = col.Alpha(.75)
 					}
 					if isActive() {

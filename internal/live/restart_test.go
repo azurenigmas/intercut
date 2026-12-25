@@ -19,6 +19,7 @@ import (
 func TestResetDiscardsOnlyUnheardOutput(t *testing.T) {
 	s := &Session{ctx: t.Context(), pcm: make(chan []float32, 3), replay: newReplayHistory(), opts: Options{Settings: config.Default().Settings}}
 	s.heard.Store(2)
+	s.emittedTo.Store(3)
 	s.ready.Store(true)
 	s.pcm <- []float32{3, 3}
 	s.replay.pcm.Add(ingest.PCM{Samples: []float32{1, 1, 2, 2, 3, 3}})

@@ -61,7 +61,11 @@ func DynamicBadge[T ui.StringValue](st *theme.Store, text T, tone func() BadgeTo
 func badgeColors(p theme.Palette, tone BadgeTone) (bg, border, fg s.Color) {
 	switch tone {
 	case BadgeAccent:
-		return p.Accent.Muted, p.Accent.Foreground.Alpha(0.38), p.Accent.Foreground
+		alpha := float32(0.38)
+		if !p.Dark {
+			alpha = 0.45
+		}
+		return p.Accent.Muted, p.Accent.Foreground.Alpha(alpha), p.Accent.Foreground
 	case BadgeSuccess:
 		return p.Status.Success.Background, p.Status.Success.Border, p.Status.Success.Foreground
 	case BadgeWarning:
@@ -69,7 +73,11 @@ func badgeColors(p theme.Palette, tone BadgeTone) (bg, border, fg s.Color) {
 	case BadgeDanger:
 		return p.Status.Danger.Background, p.Status.Danger.Border, p.Status.Danger.Foreground
 	default:
-		return p.Surface.Inset, p.Border.Subtle, p.Text.Muted
+		border := p.Border.Subtle
+		if !p.Dark {
+			border = p.Border.Default
+		}
+		return p.Surface.Inset, border, p.Text.Muted
 	}
 }
 
@@ -569,14 +577,21 @@ func ActionDock(st *theme.Store, label string, groups ...func()) ui.Element {
 		el.Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
+			shadow := s.Shadow(
+				s.BoxShadow{Y: 6, Blur: 22, Color: s.RGBA(0, 0, 0, 0.28)},
+				s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.14)},
+			)
+			if !p.Dark {
+				shadow = s.Shadow(
+					s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(24, 24, 22, 0.08)},
+					s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(24, 24, 22, 0.04)},
+				)
+			}
 			return s.Of(
 				s.Radius(m.DockRadius),
 				s.Background(p.Surface.Elevated),
 				s.BorderColor(p.Border.Default),
-				s.Shadow(
-					s.BoxShadow{Y: 6, Blur: 22, Color: s.RGBA(0, 0, 0, 0.28)},
-					s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.14)},
-				),
+				shadow,
 			)
 		}))
 	}

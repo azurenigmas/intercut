@@ -21,6 +21,21 @@ type relayState struct {
 	score  float64
 	first  *transition
 	choice int
+	// bonus budget already spent along this path. M2/M3 rewards are added
+	// once per edge, never scaled by duration, and capped in total.
+	used      float64
+	firstKind string
+}
+
+// planContext carries the planning-time material needed for the M2/M3
+// rewards without extending the planning horizon itself.
+type planContext struct {
+	delay    int
+	startMS  int64
+	endMS    int64
+	segments []director.Segment
+	byID     map[string]*source
+	tracks   map[string]*tracking
 }
 
 // Penalize excess exposure quadratically. Splitting a long hold is more
@@ -30,7 +45,7 @@ func (c cutPolicy) holdCost(ms int64) float64 {
 	return excess * excess
 }
 
-func (p *programme) relayPath(c cutPolicy, turns []director.LiveTurn, segments []director.Segment, sources map[string]*source, tracks map[string]*tracking, end int64) (*transition, director.LiveTurn) {
+func (p *programme) relayPath(c cutPolicy, turns []director.LiveTurn, segments []director.Segment, sources map[string]*source, tracks map[string]*tracking, end int64, pc planContext) (*transition, director.LiveTurn) {
 	active := p.active.source.profile.ID
 	start := p.cursor - (p.rendered - p.lastCut)
 	states := make([][]relayState, len(turns))
@@ -44,7 +59,16 @@ func (p *programme) relayPath(c cutPolicy, turns []director.LiveTurn, segments [
 		}
 		if id != active {
 			if n := p.firstRelay(c, to, src, in, segments, start, end); n != nil {
-				states[j] = append(states[j], relayState{active, n.oldAt, -c.holdCost((n.oldAt - start) / 48), n, j})
+				// M2/M3 rewards can never create an edge: they only reorder
+				// edges that already passed firstRelay and its guards.
+				bonus, kind := p.firstHopBonus(pc, active, to, n)
+				if bonus > 0 {
+					n.bonus = bonus
+					n.bonusKind = kind
+					n.reason, n.mask = mpcReason(kind, "")
+				}
+				states[j] = append(states[j], relayState{prev: active, at: n.oldAt,
+					score: -c.holdCost((n.oldAt-start)/48) + bonus, first: n, choice: j, used: bonus, firstKind: kind})
 			}
 		}
 		through := (to.StartMs - onsetGuardMS) * 48
@@ -64,7 +88,14 @@ func (p *programme) relayPath(c cutPolicy, turns []director.LiveTurn, segments [
 				if !ok || !p.candidate(src, in, at) || !usable(src, in, at+c.reserveMS*48) {
 					continue
 				}
-				next := relayState{from.CasterID, at, st.score - c.holdCost((at-st.at)/48), st.first, st.choice}
+				next := relayState{prev: from.CasterID, at: at, score: st.score - c.holdCost((at-st.at)/48),
+					first: st.first, choice: st.choice, used: st.used, firstKind: st.firstKind}
+				// Successor edges only estimate the path; the first hop keeps
+				// its own committed explanation.
+				if extra := cappedBonus(st.used, successorBonus(from.Segment, to.Segment)); extra > 0 {
+					next.score += extra
+					next.used = st.used + extra
+				}
 				// Reward only a proven second edge. A terminal candidate
 				// cannot earn a bonus just for being short. The same rule
 				// applies to all budgets with measured acoustic evidence.
@@ -177,4 +208,145 @@ func keepRelay(states []relayState, next relayState) []relayState {
 		}
 	}
 	return append(states, next)
+}
+
+// successorBonus estimates the M2 reward of a later edge. It never changes
+// the first hop's committed reason or the cumulative budget.
+func successorBonus(prev, next director.Segment) float64 {
+	if !prev.IsUsable() || !next.IsUsable() || prev.CasterID == next.CasterID {
+		return 0
+	}
+	rel := director.AnalyzeTacticalRelation(prev, next)
+	if rel.Bonus <= 0 {
+		return 0
+	}
+	switch rel.Kind {
+	case "contrast", "complementary":
+		return rel.Bonus
+	}
+	return 0
+}
+
+// firstHopBonus computes the M2 and M3 rewards actually earned by the first
+// hop of a path. Only the 30/60 s tiers consider heard assertions, and only
+// a fully covered sentence from the real entry point can be the previous
+// turn of a contrast or complementary edge.
+func (p *programme) firstHopBonus(pc planContext, active string, to director.LiveTurn, n *transition) (float64, string) {
+	bonus, kind := 0.0, ""
+	// M3: an already heard, fully certified assertion inside the current
+	// continuity. The response only has to be a legal candidate in the
+	// lookahead; it does not have to be heard yet.
+	if pc.delay >= 30 {
+		s := p.session
+		a := s.audioInit()
+		// Cheap eligibility first; expensive evidence and text matching run
+		// only when a candidate assertion actually exists.
+		var setups []*heardUtterance
+		for i := range s.heardList {
+			setup := &s.heardList[i]
+			if setup.official || setup.text == "" || !setup.qual.valid() {
+				continue
+			}
+			if setup.epoch != a.epoch || setup.continuity != a.continuity {
+				continue
+			}
+			// Compare aligned timeline to aligned timeline: O and A differ
+			// after delayed jumps or rewinds.
+			if setup.endMS >= to.StartMs {
+				continue
+			}
+			// A content phase boundary on the aligned timeline ends the
+			// pairing context; positions come from the observed source PTS,
+			// so delayed listening cannot hide a boundary between them.
+			if s.contextBoundaryBetween(setup.startMS, to.Segment.EndMs) {
+				continue
+			}
+			setups = append(setups, setup)
+		}
+		if len(setups) > 0 {
+			view := p.evidenceFor(s.speechRev.Load())
+			midMS := (to.StartMs + to.EndMs) / 2
+			ev := p.windowEvidence(view, midMS, to.CasterID, "", false)
+			for _, setup := range setups {
+				// The assertion comes from the marked, complete snapshot, so
+				// late crosstalk evidence also invalidates planning.
+				setupMarked := view.segmentFor(setup)
+				if !completeSegment(setupMarked) || setupMarked.Text == "" {
+					continue
+				}
+				rev, ok := director.MatchReversal(setupMarked, to.Segment, ev.ev)
+				if !ok {
+					continue
+				}
+				b := director.BonusReversalMax * rev.Score
+				if b > bonus {
+					bonus, kind = b, "boomerang"
+				}
+			}
+		}
+	}
+	// M2 first edge: the last sentence on the on-air source that is fully
+	// covered from the actual take-over point up to the proposed audio
+	// centre. It comes from the full marked analysis view, never from the
+	// nearest source sentence regardless of coverage.
+	var last director.Segment
+	view := p.evidenceFor(p.session.speechRev.Load())
+	for ci := range view.casters {
+		ec := &view.casters[ci]
+		if ec.caster != active {
+			continue
+		}
+		for i := range ec.ms {
+			seg := ec.ms[i]
+			if !seg.IsUsable() {
+				continue
+			}
+			if seg.StartMs < pc.startMS || seg.EndMs*48 > n.oldAt {
+				continue
+			}
+			if seg.EndMs > last.EndMs {
+				last = seg
+			}
+		}
+	}
+	if last.EndMs > last.StartMs && last.EndMs >= pc.startMS {
+		rel := director.AnalyzeTacticalRelation(last, to.Segment)
+		var b float64
+		switch rel.Kind {
+		case "contrast":
+			b = rel.Bonus
+			if b <= 0 || b > director.BonusContrast {
+				b = director.BonusContrast
+			}
+			if b > bonus {
+				bonus, kind = b, "contrast"
+			}
+		case "complementary":
+			b = rel.Bonus
+			if b <= 0 || b > director.BonusComplementary {
+				b = director.BonusComplementary
+			}
+			if b > bonus {
+				bonus, kind = b, "complementary"
+			}
+		}
+	}
+	if bonus > director.BonusCumulativeMax {
+		bonus = director.BonusCumulativeMax
+	}
+	return bonus, kind
+}
+
+// cappedBonus limits the accumulated M2/M3 reward along one path.
+func cappedBonus(used, bonus float64) float64 {
+	if bonus <= 0 {
+		return 0
+	}
+	if remaining := director.BonusCumulativeMax - used; bonus > remaining {
+		bonus = remaining
+	}
+	if bonus < 0 {
+		return 0
+	}
+	return bonus
 }

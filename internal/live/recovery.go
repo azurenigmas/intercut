@@ -31,17 +31,20 @@ type gapEnvelope struct {
 	left       int
 }
 
-func (g *gapEnvelope) apply(out []float32, missing bool) {
+func (g *gapEnvelope) apply(out []float32, missing bool) bool {
 	const ramp = media.LiveRate / 200
 	if g.missing != missing {
 		g.left, g.from, g.missing = ramp, g.last, missing
 	}
+	touched := false
 	for i := 0; i < len(out) && g.left > 0; i += 2 {
 		a := float32(g.left) / ramp
 		for c := range 2 {
 			out[i+c] = a*g.from[c] + (1-a)*out[i+c]
 		}
 		g.left--
+		touched = true
 	}
 	copy(g.last[:], out[len(out)-2:])
+	return touched
 }

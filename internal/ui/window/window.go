@@ -32,6 +32,10 @@ func Open(opts Options) (*mygo.Window, *shell.State) {
 	if opts.Configure != nil {
 		opts.Configure(st)
 	}
+	warmup := newStageWarmup()
+	if warmup != nil {
+		st.OnGPUReady = warmup.trigger
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Intercut",
 		Width: 1280, Height: 800,
@@ -44,8 +48,23 @@ func Open(opts Options) (*mygo.Window, *shell.State) {
 			shell.View(st)
 		}),
 	})
+	warmup.bindClose(win)
 
 	st.SetFullScreen = win.SetFullScreen
+	var lastBg string
+	var lastButtons mygo.ThemeSource
+	applyAppearance := func(s theme.Settings) {
+		if bg := s.HexBackground(); bg != lastBg {
+			lastBg = bg
+			win.SetBackgroundColor(bg)
+		}
+		buttons := windowButtonsTheme(s, st.LiveBackdrop())
+		if buttons != lastButtons {
+			lastButtons = buttons
+			win.SetWindowButtonsTheme(buttons)
+		}
+	}
+	st.OnAppearance = applyAppearance
 	syncScreen := func() { win.Update(func() { st.FullScreen.Set(win.IsFullScreen()) }) }
 	win.OnEnterFullScreen(syncScreen)
 	win.OnLeaveFullScreen(syncScreen)
@@ -64,7 +83,7 @@ func Open(opts Options) (*mygo.Window, *shell.State) {
 		}
 	}
 	win.OnReadyToShow(func() {
-		win.SetWindowButtonsTheme(mygo.ThemeDark)
+		applyAppearance(st.Theme.Settings.Peek())
 		fitSavedBounds(win)
 		syncScreen()
 		syncSize()
@@ -74,6 +93,13 @@ func Open(opts Options) (*mygo.Window, *shell.State) {
 		watchClipboard(win, st)
 	}
 	return win, st
+}
+
+func windowButtonsTheme(s theme.Settings, liveVideo bool) mygo.ThemeSource {
+	if s.Palette().Dark || liveVideo {
+		return mygo.ThemeDark
+	}
+	return mygo.ThemeLight
 }
 
 // A remembered window may straddle the edge of a display after a DPI or

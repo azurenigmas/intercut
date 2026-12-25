@@ -11,10 +11,13 @@ type Appearance uint8
 
 const (
 	Starfield Appearance = iota + 1
-	Daybreak             // Legacy value. Resolve treats it as Starfield.
+	Daybreak
 )
 
 func (a Appearance) Label() string {
+	if a == Daybreak {
+		return "浅色"
+	}
 	return "深色"
 }
 
@@ -73,15 +76,16 @@ const (
 )
 
 type Surfaces struct {
-	Background s.Color
-	Stage      s.Color
-	Panel      s.Color
-	Elevated   s.Color
-	Inset      s.Color
-	Chosen     s.Color
-	Inverse    s.Color
-	Backdrop   s.Color
-	VideoWell  s.Color
+	Background   s.Color
+	Stage        s.Color
+	Panel        s.Color
+	Elevated     s.Color
+	Inset        s.Color
+	Chosen       s.Color
+	Inverse      s.Color
+	Backdrop     s.Color
+	VideoWell    s.Color
+	VignetteEdge s.Color
 }
 
 type TextColors struct {
@@ -147,6 +151,7 @@ type StageColors struct {
 	Canvas, Panel, Track, Card, Hover, Selected s.Color
 	Outline, Divider, Focus                     s.Color
 	Text, Muted, Icon                           s.Color
+	Highlight                                   s.Color
 }
 
 const (
@@ -219,9 +224,40 @@ var starfieldScheme = rawScheme{
 	},
 }
 
+var daybreakScheme = rawScheme{
+	background:    s.Hex("#eae7df"),
+	stage:         s.Hex("#efece5"),
+	elevated:      s.Hex("#f4f2ec"),
+	inset:         s.Hex("#dfdcd3"),
+	videoWell:     s.Hex("#111110"),
+	vignetteEdge:  s.Hex("#e0ddd4"),
+	borderDefault: s.Hex("#cbc7bc"),
+	borderSubtle:  s.Hex("#d6d2c7"),
+	textPrimary:   s.Hex("#252421"),
+	textEmphasis:  s.Hex("#151513"),
+	textMuted:     s.Hex("#53514a"),
+	scrollThumb:   s.Hex("#b8b4a8"),
+	scrollHover:   s.Hex("#938e82"),
+	backdrop:      s.RGBA(24, 24, 22, 0.34),
+	families: [len(AllAccents)]Family{
+		Halo:      {Surface: s.Hex("#dcd9e8"), Muted: s.Hex("#9893b8"), Foreground: s.Hex("#4c467b"), Emphasis: s.Hex("#3a3563")},
+		Afterglow: {Surface: s.Hex("#e8d8d8"), Muted: s.Hex("#c28a8c"), Foreground: s.Hex("#993439"), Emphasis: s.Hex("#7d262b")},
+		Remnant:   {Surface: s.Hex("#e6d8df"), Muted: s.Hex("#b9889e"), Foreground: s.Hex("#873859"), Emphasis: s.Hex("#6d2a46")},
+		Unripe:    {Surface: s.Hex("#dde0d2"), Muted: s.Hex("#959f75"), Foreground: s.Hex("#465125"), Emphasis: s.Hex("#343d19")},
+		Life:      {Surface: s.Hex("#d5e2db"), Muted: s.Hex("#75a28c"), Foreground: s.Hex("#225e46"), Emphasis: s.Hex("#174834")},
+		Regolith:  {Surface: s.Hex("#e5dcd1"), Muted: s.Hex("#b69776"), Foreground: s.Hex("#764c22"), Emphasis: s.Hex("#5d3a18")},
+	},
+}
+
 // Resolve builds the semantic Palette for appearance and accent.
-func Resolve(_ Appearance, accent Accent) Palette {
+func Resolve(appearance Appearance, accent Accent) Palette {
+	dark := appearance != Daybreak
+	app := Starfield
 	raw := starfieldScheme
+	if !dark {
+		app = Daybreak
+		raw = daybreakScheme
+	}
 	if int(accent) >= len(raw.families) {
 		accent = Halo
 	}
@@ -230,53 +266,99 @@ func Resolve(_ Appearance, accent Accent) Palette {
 	emphasis := raw.textEmphasis
 
 	makeStatus := func(f Family) StatusColor {
+		borderAlpha := float32(0.55)
+		if !dark {
+			borderAlpha = 0.85
+		}
 		return StatusColor{
 			Foreground: f.Foreground,
 			Background: f.Surface,
-			Border:     f.Muted.Alpha(0.55),
+			Border:     f.Muted.Alpha(borderAlpha),
 		}
 	}
 
 	accentHover := fam.Foreground.Mix(emphasis, 0.14)
 	accentPressed := fam.Emphasis
+	if !dark {
+		accentHover = fam.Foreground.Mix(fam.Emphasis, 0.36)
+		accentPressed = fam.Emphasis
+	}
 
-	stagePanel := raw.background.Mix(raw.videoWell, 0.38).Mix(fam.Surface, .10)
-	stageMuted := raw.textMuted.Mix(ink, 0.58)
-	stage := StageColors{
-		Canvas:   raw.videoWell,
-		Panel:    stagePanel,
-		Track:    emphasis.Alpha(0.05),
-		Card:     emphasis.Alpha(0.045),
-		Hover:    emphasis.Alpha(StateHover + 0.015),
-		Selected: fam.Foreground.Alpha(StatePressed + 0.05),
-		Outline:  emphasis.Alpha(0.09),
-		Divider:  emphasis.Alpha(0.055),
-		Focus:    fam.Foreground.Mix(emphasis, 0.35).Alpha(0.45),
-		Text:     emphasis.Alpha(0.96),
-		Muted:    stageMuted,
-		Icon:     stageMuted.Mix(ink, 0.32),
+	var stage StageColors
+	if dark {
+		stagePanel := raw.background.Mix(raw.videoWell, 0.38).Mix(fam.Surface, .10)
+		stageMuted := raw.textMuted.Mix(ink, 0.58)
+		stage = StageColors{
+			Canvas:    raw.videoWell,
+			Panel:     stagePanel,
+			Track:     emphasis.Alpha(0.05),
+			Card:      emphasis.Alpha(0.045),
+			Hover:     emphasis.Alpha(StateHover + 0.015),
+			Selected:  fam.Foreground.Alpha(StatePressed + 0.05),
+			Outline:   emphasis.Alpha(0.09),
+			Divider:   emphasis.Alpha(0.055),
+			Focus:     fam.Foreground.Mix(emphasis, 0.35).Alpha(0.45),
+			Text:      emphasis.Alpha(0.96),
+			Muted:     stageMuted,
+			Icon:      stageMuted.Mix(ink, 0.32),
+			Highlight: emphasis.Alpha(0.11),
+		}
+	} else {
+		// Warm alabaster studio glass calibrated to hold WCAG AA (>= 4.5:1)
+		// across both pitch-black and pure-white broadcast video frames.
+		stagePanel := raw.background.Mix(raw.inset, 0.32).Mix(fam.Surface, 0.06)
+		stageMuted := raw.textMuted.Mix(ink, 0.42)
+		stage = StageColors{
+			Canvas:    raw.videoWell,
+			Panel:     stagePanel,
+			Track:     emphasis.Alpha(0.075),
+			Card:      emphasis.Alpha(0.055),
+			Hover:     emphasis.Alpha(StateHover),
+			Selected:  fam.Foreground.Alpha(0.16),
+			Outline:   emphasis.Alpha(0.16),
+			Divider:   emphasis.Alpha(0.10),
+			Focus:     fam.Foreground.Alpha(0.45),
+			Text:      emphasis.Alpha(0.96),
+			Muted:     stageMuted,
+			Icon:      ink.Mix(stageMuted, 0.25),
+			Highlight: raw.elevated,
+		}
+	}
+
+	elemBg := raw.inset
+	if !dark {
+		elemBg = raw.elevated
+	}
+	onAccent := contrastText(fam.Foreground, raw.background, raw.stage)
+	if !dark {
+		onAccent = contrastText(fam.Foreground, raw.elevated, emphasis)
+	}
+	onInverse := raw.background
+	if !dark {
+		onInverse = raw.elevated
 	}
 
 	return Palette{
-		Dark:       true,
-		Appearance: Starfield,
+		Dark:       dark,
+		Appearance: app,
 		AccentKind: accent,
 		Surface: Surfaces{
-			Background: raw.background,
-			Stage:      raw.stage,
-			Panel:      raw.background,
-			Elevated:   raw.elevated,
-			Inset:      raw.inset,
-			Chosen:     ink.Alpha(StateChosen).Over(raw.background),
-			Inverse:    emphasis,
-			Backdrop:   raw.backdrop,
-			VideoWell:  raw.videoWell,
+			Background:   raw.background,
+			Stage:        raw.stage,
+			Panel:        raw.background,
+			Elevated:     raw.elevated,
+			Inset:        raw.inset,
+			Chosen:       ink.Alpha(StateChosen).Over(raw.background),
+			Inverse:      emphasis,
+			Backdrop:     raw.backdrop,
+			VideoWell:    raw.videoWell,
+			VignetteEdge: raw.vignetteEdge,
 		},
 		Text: TextColors{
 			Default:   ink,
 			Heading:   emphasis,
 			Muted:     raw.textMuted,
-			OnInverse: raw.background,
+			OnInverse: onInverse,
 		},
 		Icon: IconColors{
 			Default: ink,
@@ -291,9 +373,9 @@ func Resolve(_ Appearance, accent Accent) Palette {
 			Selected: fam.Foreground,
 		},
 		Element: ElementColors{
-			Background: raw.inset,
-			Hover:      ink.Alpha(StateHover).Over(raw.inset),
-			Pressed:    ink.Alpha(StatePressed).Over(raw.inset),
+			Background: elemBg,
+			Hover:      ink.Alpha(StateHover).Over(elemBg),
+			Pressed:    ink.Alpha(StatePressed).Over(elemBg),
 		},
 		Ghost: ElementColors{
 			Background: s.Transparent,
@@ -308,7 +390,7 @@ func Resolve(_ Appearance, accent Accent) Palette {
 			Tint:       fam.Foreground.Alpha(TintFill),
 			Muted:      fam.Surface,
 			Strong:     fam.Foreground.Alpha(TintStrong),
-			OnAccent:   contrastText(fam.Foreground, raw.background, raw.stage),
+			OnAccent:   onAccent,
 		},
 		Status: StatusColors{
 			Info:    makeStatus(raw.families[Halo]),

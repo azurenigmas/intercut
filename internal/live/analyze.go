@@ -17,9 +17,11 @@ import (
 const vadBlock = 512
 
 type recognition struct {
-	version uint64
-	segment director.Segment
-	pcm     []float32
+	version     uint64
+	segment     director.Segment
+	pcm         []float32
+	nativeStart int64
+	nativeEnd   int64
 }
 
 func (s *Session) analyze(ctx context.Context, src *source) {
@@ -49,6 +51,7 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 	var cursor, origin, covered, rmsOrigin, rawStart int64
 	var pending []recognition
 	var all []director.Segment
+	var natives []speechSpan
 	var speech []speechSpan
 	var envelope []float64
 	var aec *asr.PBFDAFCanceller
@@ -98,6 +101,8 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 		case result := <-results:
 			if t := src.track.Load(); src.accepts(t) && result.version == version && t.version == version {
 				all = append(all, result.segment)
+				natives = append(natives, speechSpan{result.nativeStart, result.nativeEnd})
+				s.speechRev.Add(1)
 				s.event("utterance", "source", src.profile.ID, "version", version, "segment", result.segment)
 			}
 		case <-tick.C:
@@ -182,6 +187,8 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 				rmsOrigin = t.timeline(origin)
 				version = t.version
 				all = nil
+				natives = nil
+				s.speechRev.Add(1)
 				envelope = nil
 				pending = nil
 				aec = asr.NewPBFDAFCanceller(asr.DefaultPBFDAFOptions())
@@ -258,7 +265,7 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 						CleanStart: clean, CleanEnd: clean}
 					if locked {
 						if len(pending) < 6 {
-							pending = append(pending, recognition{version, seg, speechBlock.Samples})
+							pending = append(pending, recognition{version, seg, speechBlock.Samples, nativeStart, nativeEnd})
 						} else {
 							s.event("asr_dropped", "source", src.profile.ID, "version", version, "samples", len(speechBlock.Samples), "detail", "ASR 队列已满")
 						}
@@ -285,6 +292,9 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 			threshold := t.timeline(cursor) - 120*analysisRate
 			for len(all) > 0 && all[0].EndMs*16 < threshold {
 				all = all[1:]
+				if len(natives) > 0 {
+					natives = natives[1:]
+				}
 			}
 			for len(speech) > 0 && speech[0].End < cursor-120*analysisRate {
 				speech = speech[1:]
@@ -306,7 +316,8 @@ func (s *Session) analyze(ctx context.Context, src *source) {
 				continue
 			}
 			l.safety.Store(&nativeSpeechView{start: max(rawStart, cursor-120*analysisRate), covered: covered, raw: slices.Clone(speech), pauses: pauses})
-			src.speech.Store(&speechView{version: version, segments: slices.Clone(all), rms: slices.Clone(envelope), rmsOrigin: rmsOrigin})
+			src.speech.Store(&speechView{version: version, segments: slices.Clone(all), natives: slices.Clone(natives), rms: slices.Clone(envelope), rmsOrigin: rmsOrigin})
+			s.rmsRev.Add(1)
 			s.mu.RUnlock()
 		}
 	}

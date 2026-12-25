@@ -41,6 +41,7 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 	var pumpDone chan struct{}
 
 	mygo.App.WhenReady(func() {
+		startDragHelperWarmup()
 		win, _ = window.Open(window.Options{
 			Theme: theme.DefaultSettings(), Workspace: ws, Roster: roster, Clipboard: true,
 			Configure: func(st *shell.State) {
@@ -69,6 +70,21 @@ func runDesktop(path, rosterPath string, ws config.Workspace, silent bool) error
 						st.Playback(playing.Load(), muted.Load())
 					}
 				}
+				st.Replay = func() shell.ReplayService {
+					if session == nil {
+						return nil
+					}
+					return session
+				}
+				st.Post = func(fn func()) {
+					win.Update(func() {
+						if ctx.Err() == nil {
+							fn()
+						}
+					})
+				}
+				st.NewExportDir = newDesktopExportDir
+				st.OpenPath = func(path string) error { return mygo.Shell.OpenPath(path) }
 				st.Playback = func(on, mute bool) {
 					muted.Store(mute || silent)
 					if !on {
@@ -358,7 +374,7 @@ func presentDesktop(ctx context.Context, win *mygo.Window, st *shell.State, sess
 			at += media.SampleTime(base, media.LiveRate)
 			delivered += base
 			epoch := generation
-			frame, changed := session.Picture(at)
+			frame, changed := session.PictureForGeneration(epoch, at)
 			if changed && frame.Frame.Image != nil {
 				pending.Store(true)
 				win.Update(func() {

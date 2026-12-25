@@ -23,67 +23,40 @@ func IntroWhen(ready, gpuReady func() bool) (ink, fields *ui.Memo[float32]) {
 	ink, fields = tween(0, 860, ui.Linear), tween(580, 280, ui.EaseOut)
 	c := ui.Current()
 	var elapsed time.Duration
-	warmFrames := 0
-	gpuWaitFrames := 0
-	gpuSettled := false
 	// Home waits briefly for GPU acceleration to settle; the guide preview
 	// has no such gate and starts immediately.
+	gpuWaitFrames := 0
 	gpuFallbackFrames := 4
 	if ready == nil {
 		gpuFallbackFrames = 0
 	}
-	// One settle frame keeps the pen-down stroke smooth without delaying it.
-	warmUntil := 1
-	running := false
-	start := func() {
-		if running || elapsed >= t.Duration() {
-			return
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if ready != nil && !ui.Untrack(ready) {
+			return false
 		}
-		running = true
-		ui.OnFrame(func(f ui.Frame) bool {
-			if ready != nil && !ui.Untrack(ready) {
-				running = false
-				return false
+		if !c.Preferences().ReduceMotion && gpuReady != nil && gpuWaitFrames < gpuFallbackFrames {
+			if ui.Untrack(gpuReady) {
+				gpuWaitFrames = gpuFallbackFrames
+			} else {
+				gpuWaitFrames++
+				return true
 			}
-			if !c.Preferences().ReduceMotion {
-				if gpuReady != nil && !gpuSettled {
-					if ui.Untrack(gpuReady) {
-						gpuSettled = true
-						warmFrames = 0
-					} else if gpuWaitFrames < gpuFallbackFrames {
-						gpuWaitFrames++
-						return true
-					}
-				}
-				// Let the initial window layout settle before pen-down.
-				if warmFrames < warmUntil {
-					warmFrames++
-					return true
-				}
-			}
-			elapsed += min(f.Delta, 20*time.Millisecond)
-			if c.Preferences().ReduceMotion {
-				elapsed = t.Duration()
-			}
-			t.Seek(min(elapsed, t.Duration()))
-			if elapsed >= t.Duration() {
-				running = false
-				return false
-			}
-			return true
-		})
-	}
-	if ready == nil {
-		start()
-	} else {
+		}
+		elapsed += min(f.Delta, 20*time.Millisecond)
+		if c.Preferences().ReduceMotion {
+			elapsed = t.Duration()
+		}
+		t.Seek(min(elapsed, t.Duration()))
+		return elapsed < t.Duration()
+	})
+	if ready != nil {
 		ui.Watch(ready, func(ok, _ bool) {
-			if ok {
-				start()
+			if ok && elapsed < t.Duration() {
+				loop.Start()
+			} else {
+				loop.Stop()
 			}
 		})
-		if ui.Untrack(ready) {
-			start()
-		}
 	}
 	return ink, fields
 }

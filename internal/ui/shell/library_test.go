@@ -424,7 +424,7 @@ func TestPreferenceControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if _, ok := tt.Find("出场偏好"); ok || tt.HasText("高") {
+	if _, ok := tt.Find("出场偏好"); ok || tt.HasExactText("高") {
 		t.Fatal("single eligible caster still shows adjustments")
 	}
 	if u := tt.Untracked(); len(u) > 0 {

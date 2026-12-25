@@ -39,7 +39,12 @@ type segmentsArtifact struct {
 	OfficialCount int                        `json:"official_only_count"`
 	CancelStats   map[string]asr.CancelStats `json:"cancel_stats,omitempty"`
 	GameEnergy    director.GameEnergyCurve   `json:"game_energy,omitempty"`
-	Segments      []director.Segment         `json:"segments"`
+	// Optional provenance for the cached curve. Schema 6 caches written before
+	// this upgrade omit these fields; readers then treat official evidence as
+	// missing instead of inferring it from an official caster being configured.
+	GameEnergySource       string             `json:"game_energy_source,omitempty"`
+	GameEnergyOfficialMask []bool             `json:"game_energy_official_mask,omitempty"`
+	Segments               []director.Segment `json:"segments"`
 }
 
 type edlCutPreview struct {
@@ -51,14 +56,30 @@ type edlCutPreview struct {
 	Transcript string  `json:"transcript,omitempty"`
 }
 
+// edlMPCStats keeps the existing solver diagnostics and always emits the
+// three retained-relation counters, including zero values.
+type edlMPCStats struct {
+	*director.MPCStats
+	ContrastRelays      int `json:"contrast_relays"`
+	ComplementaryRelays int `json:"complementary_relays"`
+	BoomerangPayoffs    int `json:"boomerang_payoffs"`
+}
+
 type edlArtifact struct {
-	GeneratedAt time.Time                 `json:"generated_at"`
-	Scheduler   string                    `json:"scheduler,omitempty"`
-	LookaheadS  int64                     `json:"lookahead_sec,omitempty"`
-	MPCStats    *director.MPCStats        `json:"mpc_stats,omitempty"`
-	Plan        director.Plan             `json:"plan"`
-	Summary     []director.AirtimeSummary `json:"summary"`
-	Preview     []edlCutPreview           `json:"preview"`
+	GeneratedAt      time.Time                 `json:"generated_at"`
+	Scheduler        string                    `json:"scheduler,omitempty"`
+	LookaheadS       int64                     `json:"lookahead_sec,omitempty"`
+	MPCStats         *edlMPCStats              `json:"mpc_stats,omitempty"`
+	Plan             director.Plan             `json:"plan"`
+	Summary          []director.AirtimeSummary `json:"summary"`
+	Preview          []edlCutPreview           `json:"preview"`
+	Highlights       []edlHighlight            `json:"highlights"`
+	HighlightsBasis  string                    `json:"highlights_basis"`
+	OfficialEvidence string                    `json:"official_evidence,omitempty"`
+	LoudnormEstimate bool                      `json:"loudnorm_estimate,omitempty"`
+	MidCutIns        int                       `json:"midCutIns"`
+	MidCutOuts       int                       `json:"midCutOuts"`
+	FadeOverlaps     int                       `json:"fadeOverlaps"`
 }
 
 func main() {
@@ -125,8 +146,7 @@ func main() {
 	}
 
 	if len(readyCasters) < 2 {
-		fmt.Printf("\nNext step: place 2-3 synchronized KPL co-streamer recordings in data/samples/ and update sample_path.\n")
-		return
+		log.Fatalf("素材不足：至少需要两路可用的同步录播（当前 %d 路）", len(readyCasters))
 	}
 
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
@@ -272,9 +292,21 @@ func main() {
 		})
 	}
 
+	officialID := ""
+	officials := map[string]bool{}
+	casterIDs := make([]string, 0, len(readyCasters))
+	for _, c := range readyCasters {
+		casterIDs = append(casterIDs, c.ID)
+		if c.IsOfficial {
+			officialID = c.ID
+			officials[c.ID] = true
+		}
+	}
+	evidence := newOfflineEvidenceBuilder(segArt, officialID, offlineProvenanceAvailable(segArt, officialID))
+
 	var (
 		plan     director.Plan
-		mpcStats *director.MPCStats
+		mpcStats *edlMPCStats
 	)
 	if strings.EqualFold(*schedulerMode, "greedy") {
 		sched := director.NewLookaheadScheduler(opts, matchZero)
@@ -283,26 +315,59 @@ func main() {
 		mOpts := director.DefaultMPCOptions()
 		mOpts.Options = opts
 		sched := director.NewMPCScheduler(mOpts, matchZero, segArt.GameEnergy)
+		sched.EvidenceProvider = evidence.Evidence
 		plan, err = sched.Schedule(profiles, segArt.Segments, schedStartMs, winEndMs)
 		stCopy := sched.LastStats
-		mpcStats = &stCopy
+		mpcStats = &edlMPCStats{MPCStats: &stCopy}
 	}
 	if err != nil {
 		log.Fatalf("director schedule failed: %v", err)
 	}
+	if len(plan.Cuts) == 0 {
+		log.Fatalf("导演排片未生成 EDL")
+	}
 	summary := director.SummarizePlan(plan)
 	previews := buildCutPreviews(plan, segArt.Segments, nameByID)
-	midCutIns, midCutOuts, fadeOverlaps := auditPlanAgainstSegments(plan, segArt.Segments, ws.Settings.OutputFPS, 30)
+	fps := ws.Settings.OutputFPS
+	if fps <= 0 {
+		fps = 30
+	}
+	loudnorm := strings.EqualFold(*masterMode, "ffmpeg")
+	projection, err := projectForAudit(plan, fps, loudnorm)
+	if err != nil {
+		log.Fatalf("rendered projection failed: %v", err)
+	}
+	index := buildOfflineIndexWithEvidence(plan, segArt, projection, officialID, officials,
+		stableCasterLabels(casterIDs), evidence)
+	if mpcStats != nil {
+		mpcStats.ContrastRelays = index.Relays.ContrastRelays
+		mpcStats.ComplementaryRelays = index.Relays.ComplementaryRelays
+		mpcStats.BoomerangPayoffs = index.Relays.BoomerangPayoffs
+	}
+	auditSegs := windowSegments(segArt.Segments, plan.WindowStartMs, plan.WindowEndMs)
+	var midCutIns, midCutOuts, fadeOverlaps int
+	if loudnorm {
+		midCutIns, midCutOuts, fadeOverlaps = auditPlanAgainstProjection(plan, auditSegs, projection)
+	} else {
+		midCutIns, midCutOuts, fadeOverlaps = auditPlanAgainstSegments(plan, auditSegs, fps, 30)
+	}
 
 	edlPath := filepath.Join(*outDir, "edl.json")
 	if err := writeJSON(edlPath, edlArtifact{
-		GeneratedAt: time.Now(),
-		Scheduler:   *schedulerMode,
-		LookaheadS:  int64(effBufferSec),
-		MPCStats:    mpcStats,
-		Plan:        plan,
-		Summary:     summary,
-		Preview:     previews,
+		GeneratedAt:      time.Now(),
+		Scheduler:        *schedulerMode,
+		LookaheadS:       int64(effBufferSec),
+		MPCStats:         mpcStats,
+		Plan:             plan,
+		Summary:          summary,
+		Preview:          previews,
+		Highlights:       index.Highlights,
+		HighlightsBasis:  "planned_edl",
+		OfficialEvidence: index.OfficialEvidence,
+		LoudnormEstimate: projection.LoudnormEstimate,
+		MidCutIns:        midCutIns,
+		MidCutOuts:       midCutOuts,
+		FadeOverlaps:     fadeOverlaps,
 	}); err != nil {
 		log.Fatalf("write edl json: %v", err)
 	}
@@ -310,8 +375,17 @@ func main() {
 	fmt.Printf("\n[3/4] Director EDL Scheduled (%s, lookahead=%ds, %d cuts, avg %.1fs/cut):\n",
 		*schedulerMode, effBufferSec, len(plan.Cuts), float64(winEndMs-schedStartMs)/1000.0/float64(maxInt(1, len(plan.Cuts))))
 	if mpcStats != nil {
-		fmt.Printf("  MPC Solver: %d solves | avg=%.2fms (total=%.1fms) | redundancyPenalties=%d | jCuts=%d | audit(midCutIns=%d, midCutOuts=%d, fadeOverlaps=%d)\n",
-			mpcStats.SolveCalls, mpcStats.AvgSolveMs, mpcStats.TotalSolveMs, mpcStats.RedundancyPenalties, mpcStats.JCutCount, midCutIns, midCutOuts, fadeOverlaps)
+		fmt.Printf("  MPC Solver: %d solves | avg=%.2fms (total=%.1fms) | redundancyPenalties=%d | jCuts=%d | retained(contrast=%d, complementary=%d, boomerang=%d)\n",
+			mpcStats.SolveCalls, mpcStats.AvgSolveMs, mpcStats.TotalSolveMs, mpcStats.RedundancyPenalties, mpcStats.JCutCount,
+			mpcStats.ContrastRelays, mpcStats.ComplementaryRelays, mpcStats.BoomerangPayoffs)
+	}
+	fmt.Printf("  Audit: midCutIns=%d midCutOuts=%d fadeOverlaps=%d | official_evidence=%s | highlights=%d (planned_edl)\n",
+		midCutIns, midCutOuts, fadeOverlaps, index.OfficialEvidence, len(index.Highlights))
+	if loudnorm {
+		fmt.Printf("  Projection: FFmpeg loudnorm boundaries are a plan estimate; no lookahead J/L seam offset applied\n")
+	}
+	for i, h := range topHighlights(index.Highlights, 5) {
+		fmt.Printf("  Highlight %d: %s\n", i+1, formatEdlHighlight(h))
 	}
 	for _, st := range summary {
 		fmt.Printf("  - %-10s (%s): %2d cuts  %6.1fs  (%5.1f%%)\n",
@@ -561,6 +635,7 @@ func runOrLoadSegments(
 		offRMS = env.Values
 	}
 	gameEnergy := director.BuildGameEnergyCurve(officialID, allSegs, offOrigin, offStep, offRMS, winStartMs, winEndMs)
+	energySource, officialMask := officialCurveProvenance(officialID, offOrigin, offStep, offRMS, gameEnergy)
 
 	adCount := 0
 	officialCount := 0
@@ -573,17 +648,19 @@ func runOrLoadSegments(
 		}
 	}
 	art := segmentsArtifact{
-		SchemaVersion: 6,
-		AECMode:       aecMode,
-		GeneratedAt:   time.Now(),
-		WindowStart:   winStartMs,
-		WindowEnd:     winEndMs,
-		TotalCount:    len(allSegs),
-		AdCount:       adCount,
-		OfficialCount: officialCount,
-		CancelStats:   cancelStats,
-		GameEnergy:    gameEnergy,
-		Segments:      allSegs,
+		SchemaVersion:          6,
+		AECMode:                aecMode,
+		GeneratedAt:            time.Now(),
+		WindowStart:            winStartMs,
+		WindowEnd:              winEndMs,
+		TotalCount:             len(allSegs),
+		AdCount:                adCount,
+		OfficialCount:          officialCount,
+		CancelStats:            cancelStats,
+		GameEnergy:             gameEnergy,
+		GameEnergySource:       energySource,
+		GameEnergyOfficialMask: officialMask,
+		Segments:               allSegs,
 	}
 	if err := writeJSON(cachePath, art); err != nil {
 		return segmentsArtifact{}, err

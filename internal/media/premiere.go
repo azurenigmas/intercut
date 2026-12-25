@@ -68,6 +68,13 @@ type premiereTrack struct {
 	Locked string         `xml:"locked"`
 }
 
+type premiereMarker struct {
+	Name    string `xml:"name"`
+	Comment string `xml:"comment"`
+	In      int64  `xml:"in"`
+	Out     int64  `xml:"out"`
+}
+
 type premiereSequence struct {
 	ID       string              `xml:"id,attr"`
 	Name     string              `xml:"name"`
@@ -77,14 +84,19 @@ type premiereSequence struct {
 	Picture  premiereTrack       `xml:"media>video>track"`
 	Audio    premiereAudioFormat `xml:"media>audio>format>samplecharacteristics"`
 	Sound    []premiereTrack     `xml:"media>audio>track"`
+	Markers  []premiereMarker    `xml:"marker,omitempty"`
 }
 
-func writePremiereXML(path, mediaDirectory string, shots []ReplayShot, width, height, fps int, frames int64) error {
+func writePremiereXML(path, mediaDirectory string, shots []ReplayShot, width, height, fps int, frames int64, markers []ReplayMarker) error {
 	rate := premiereRate{NTSC: "FALSE", Timebase: fps}
 	video := premiereVideoFormat{Rate: rate, Width: width, Height: height, Aspect: "square", Fields: "none"}
 	audio := premiereAudioFormat{Depth: 16, SampleRate: LiveRate}
 	seq := premiereSequence{ID: "sequence-1", Name: "Intercut", Duration: frames, Rate: rate, Video: video, Audio: audio,
 		Picture: premiereTrack{Enable: "TRUE", Locked: "FALSE"}}
+	for _, marker := range markers {
+		seq.Markers = append(seq.Markers, premiereMarker{Name: markerLabel(marker), Comment: markerComment(marker),
+			In: marker.InFrame, Out: marker.OutFrame})
+	}
 	for i, shot := range shots {
 		name := fmt.Sprintf("%04d.mp4", i+1)
 		file := premiereFile{ID: fmt.Sprintf("file-v%d", i+1), Name: name,

@@ -35,6 +35,13 @@ type Options struct {
 	Trace         io.Writer
 	AudioTrace    io.Writer
 	MeasureDevice bool
+	// HighlightLog receives the explicit JSONL highlight event stream.
+	// When nil no highlight log is created. Trace always receives the same
+	// records as the log when both are enabled.
+	HighlightLog io.Writer
+	// HighlightIncludeText allows cleaned heard transcript summaries (at
+	// most 48 characters) in the explicit highlight log and event objects.
+	HighlightIncludeText bool
 }
 
 type Session struct {
@@ -76,6 +83,28 @@ type Session struct {
 	done              chan struct{}
 	workers           sync.WaitGroup
 	recognizerStarted bool // protected by mu
+	traceRaw          io.Writer
+	runID             uint64
+	nextQualID        atomic.Uint64
+	nextAnon          atomic.Uint64
+	anon              map[string]string // session-local anonymous caster labels, protected by mu
+	emittedTo         atomic.Int64
+	speechRev         atomic.Uint64
+	rmsRev            atomic.Uint64
+	// contextEpoch advances at known content phase boundaries (BP, replay,
+	// review, settlement or a revoked source) so a reversal never pairs
+	// across them. rt stores the aligned timeline positions of those
+	// boundaries plus incremental highlight evaluation state.
+	contextEpoch    atomic.Uint64
+	boundaryFeature string
+	rt              highlightRuntime
+	// audio and hl survive resetOutput; the audio table and heard
+	// utterances are only mutated by the programme goroutine.
+	audio     *audioState
+	heardList []heardUtterance
+	hl        *highlightState
+	syncCh    chan chan struct{}
+	syncInit  *sync.Once
 
 	telemetryMu  sync.RWMutex
 	activeSource string
@@ -85,14 +114,28 @@ type Session struct {
 	committed    []ProgramSpan
 	meterLU      [2]float64
 	meterReady   bool
+
+	// Steering state. skipReq is incremented by RequestSkipCurrent and
+	// acknowledged on the programme goroutine through skipDone. focusMu is a
+	// leaf lock that only protects the two runtime focus fields below: no
+	// other lock may ever be taken while it is held, and config, roster and
+	// workspace stay untouched.
+	skipReq     atomic.Uint64
+	skipDone    atomic.Uint64
+	focusMu     sync.Mutex
+	focusCaster string
+	focusToken  uint64
 }
 
 type CutNotice struct {
-	From   string
-	To     string
-	Reason string
-	JCutMs int64
-	At     time.Time
+	From           string
+	To             string
+	Reason         string
+	JCutMs         int64
+	At             time.Time
+	DirectorReason string
+	EvidenceMask   uint32
+	CutID          uint64
 }
 
 type Telemetry struct {
@@ -175,11 +218,17 @@ func (src *source) setStage(st ConnectStage) {
 
 func (src *source) retire() {
 	src.retired.Store(true)
+	if a := src.admission.Load(); a != nil {
+		a.qual.invalidate()
+	}
 	src.stopPrevious()
 }
 func (src *source) stopPrevious() {
 	if prev := src.previous.Swap(nil); prev != nil {
 		prev.retired.Store(true)
+		if a := prev.admission.Load(); a != nil {
+			a.qual.invalidate()
+		}
 		prev.cancel()
 	}
 }
@@ -229,6 +278,7 @@ func (t *tracking) timeline(sample int64) int64 {
 type speechView struct {
 	version   uint64
 	segments  []director.Segment
+	natives   []speechSpan // native 16 kHz ranges parallel to segments
 	rms       []float64
 	rmsOrigin int64
 }
@@ -266,10 +316,17 @@ func New(ctx context.Context, opts Options) *Session {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Session{opts: opts, ctx: ctx, cancel: cancel, start: time.Now(), snapshots: make(chan struct{}, 2), sources: make(map[string]*source),
 		restart: make(chan chan struct{}), pcm: make(chan []float32, 3), done: make(chan struct{})}
+	s.runID = uint64(s.start.UnixNano()) | 1
 	s.replay = newReplayHistory()
+	s.syncInit = &sync.Once{}
+	s.syncCh = make(chan chan struct{}, 4)
+	s.anon = make(map[string]string)
+	s.audio = &audioState{epoch: 1, continuity: 1, content: make(map[contentKey]bool), playbacks: make(map[playbackKey]bool)}
 	if opts.Trace != nil {
 		s.trace = json.NewEncoder(opts.Trace)
+		s.traceRaw = opts.Trace
 	}
+	s.hl = newHighlightState(s, opts.HighlightLog != nil, opts.HighlightIncludeText)
 	s.SetDelay(opts.Settings.BufferSeconds)
 	if opts.MeasureDevice {
 		s.meter = &deviceAudit{}
@@ -427,9 +484,10 @@ func (s *Session) setActiveSource(id string) {
 	s.telemetryMu.Unlock()
 }
 
-func (s *Session) recordCut(from, to, reason string, jcutMs int64) {
+func (s *Session) recordCut(from, to, reason string, jcutMs int64, directorReason string, mask uint32, cutID uint64) {
 	s.telemetryMu.Lock()
-	s.recentCuts = append(s.recentCuts, CutNotice{From: from, To: to, Reason: reason, JCutMs: jcutMs, At: time.Now()})
+	s.recentCuts = append(s.recentCuts, CutNotice{From: from, To: to, Reason: reason, JCutMs: jcutMs, At: time.Now(),
+		DirectorReason: directorReason, EvidenceMask: mask, CutID: cutID})
 	if len(s.recentCuts) > 6 {
 		s.recentCuts = s.recentCuts[len(s.recentCuts)-6:]
 	}

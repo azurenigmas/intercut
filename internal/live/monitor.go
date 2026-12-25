@@ -3,6 +3,7 @@ package live
 import (
 	"math"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/azurenigmas/intercut/internal/director"
@@ -47,10 +48,13 @@ func (h *envelopeHistory) view() (r [400]float32, end int64) {
 
 // ProgramSpan is in milliseconds on the output device clock.
 type ProgramSpan struct {
-	Source, Text string
-	Start, End   int64
-	mediaStart   int64
-	JCut         bool
+	Source, Text   string
+	Start, End     int64
+	mediaStart     int64
+	JCut           bool
+	DirectorReason string
+	EvidenceMask   uint32
+	CutID          uint64
 }
 
 type ProgramMonitor struct {
@@ -60,6 +64,20 @@ type ProgramMonitor struct {
 	Levels        [2]float64
 	MeterReady    bool
 	History, Plan []ProgramSpan
+	// Marks lists the certified highlights on the programme clock. Only
+	// Monitor() fills it; ControlMonitor() leaves it nil.
+	Marks []ProgramMark
+}
+
+// ProgramMark is one certified highlight in programme milliseconds on the
+// output clock. All fields are comparable so sameMonitor can slices.Equal.
+type ProgramMark struct {
+	ID         uint64
+	Kind       string
+	PeakMS     int64
+	Exported   bool
+	Exportable bool
+	Tags       string
 }
 
 // ControlMonitor returns just the fields the stage controls read (direct
@@ -96,14 +114,25 @@ func (s *Session) Monitor() ProgramMonitor {
 		spans = appendUtterances(spans, scene, speech[scene.Source])
 	}
 	m.History = spans
+	// Highlights() carries its own export precheck, so this list is only
+	// built when technical diagnostics ask for the full monitor.
+	for _, ev := range s.Highlights() {
+		m.Marks = append(m.Marks, ProgramMark{ID: ev.ID, Kind: ev.Kind, PeakMS: ev.PeakSample / 48,
+			Exported: ev.Exported, Exportable: ev.Exportable, Tags: strings.Join(ev.EvidenceTags, ",")})
+	}
 	return m
 }
 
-func (s *Session) publishPlan(cuts []director.Cut, segments []director.Segment, shift int64) {
+func (s *Session) publishPlan(cuts []director.Cut, segments []director.Segment, shift int64, first *transition, firstCaster string) {
 	spans := make([]ProgramSpan, 0, len(cuts))
 	for _, cut := range cuts {
 		span := ProgramSpan{Source: cut.CasterID, Start: cut.TimelineIn + shift, End: cut.TimelineOut + shift, JCut: cut.AudioLeadInMs > 0}
 		span.mediaStart = cut.TimelineIn
+		// The chosen first hop carries the explanation that will be
+		// committed. Later preview nodes never claim it.
+		if first != nil && firstCaster == cut.CasterID && cut.TimelineIn == first.videoAt/48 {
+			span.DirectorReason, span.EvidenceMask = first.reason, first.mask
+		}
 		spans = appendUtterances(spans, span, segments)
 	}
 	s.telemetryMu.Lock()
@@ -111,10 +140,10 @@ func (s *Session) publishPlan(cuts []director.Cut, segments []director.Segment, 
 	s.telemetryMu.Unlock()
 }
 
-func (s *Session) commitSpan(at, mediaMS int64, id string, jcut bool) {
+func (s *Session) commitSpan(at, mediaMS int64, id string, jcut bool, cutID uint64, directorReason string, mask uint32) {
 	s.telemetryMu.Lock()
 	defer s.telemetryMu.Unlock()
-	span := ProgramSpan{Start: at, mediaStart: mediaMS, Source: id, JCut: jcut}
+	span := ProgramSpan{Start: at, mediaStart: mediaMS, Source: id, JCut: jcut, CutID: cutID, DirectorReason: directorReason, EvidenceMask: mask}
 	for _, p := range s.preview {
 		if p.Source == id && at >= p.Start && at < p.End {
 			span.Text = p.Text

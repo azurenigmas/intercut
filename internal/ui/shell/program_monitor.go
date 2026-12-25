@@ -36,28 +36,32 @@ func (st *State) computePhase() monitorPhase {
 	if st.Problem.Get() != "" {
 		return phaseStandby
 	}
-	if st.sourceCount() == 0 {
+	sources := st.sourceCount()
+	if sources == 0 {
 		if st.inputBusy.Get() {
 			return phaseResolving
 		}
 		return phaseStandby
 	}
+	playing := st.PlayingSource.Get()
 	phase := phaseResolving
 	failed := 0
-	for _, src := range st.Status.Get() {
+	statuses := st.Status.Get()
+	for i := range statuses {
+		src := &statuses[i]
 		if src.Lost {
 			failed++
 			continue
 		}
 		if src.Bytes > 0 || src.Tracking != "" {
 			phase = phaseAligning
-			if src.ID == st.PlayingSource.Get() && (src.Tracking == align.StateLocked || st.Monitor.Get().Direct) && st.hasPicture.Get() {
+			if src.ID == playing && (src.Tracking == align.StateLocked || st.Monitor.Get().Direct) && st.hasPicture.Get() {
 				return phaseLive
 			}
 		}
 	}
 	if phase == phaseResolving {
-		if failed >= st.sourceCount() {
+		if failed >= sources {
 			return phaseStandby
 		}
 		if st.hasPicture.Get() {
@@ -74,6 +78,57 @@ func sourceName(st *State, id string) string {
 		}
 	}
 	return id
+}
+
+// reasonLabel maps a committed cut's director reason to the short Chinese
+// label shown in the diagnostics track's hover tip.
+func reasonLabel(reason string) string {
+	switch reason {
+	case live.ReasonPinned:
+		return "固定主播"
+	case live.ReasonBoomerang:
+		return "反转高能"
+	case live.ReasonContrast:
+		return "观点对照"
+	case live.ReasonComplementary:
+		return "战术互补"
+	case live.ReasonClimax:
+		return "高能节点"
+	case live.ReasonFairness:
+		return "均衡轮换"
+	case live.ReasonRelay:
+		return "普通接力"
+	case live.ReasonUserSkip:
+		return "人工跳过"
+	case live.ReasonUserFocus:
+		return "临时聚焦"
+	case "start":
+		return "开始"
+	case "delay":
+		return "切档"
+	case "bridge":
+		return "故障桥接"
+	case "media-gap":
+		return "缺料补接"
+	case "mode":
+		return "模式切换"
+	case "retime":
+		return "时钟修正"
+	case "rendition":
+		return "换画质"
+	default:
+		return reason
+	}
+}
+
+func markTagsLabel(tags string) string {
+	var parts []string
+	for _, tag := range strings.Split(tags, ",") {
+		if tag != "" {
+			parts = append(parts, tag)
+		}
+	}
+	return highlightEvidenceLabel(parts)
 }
 
 func sourceInk(st *State, id string) s.Color {
@@ -313,10 +368,11 @@ func monitorStatus(st *State) {
 		p    monitorPhase
 		page Page
 	}
+	// MyGo's Watch runs compute and apply synchronously on creation, so the
+	// first apply already primes waitStart and the elapsed timer.
 	ui.Watch(func() waitKey { return waitKey{phase.Get(), st.Page.Get()} }, func(next, _ waitKey) {
 		syncWaitTimer(next.p, next.page)
 	})
-	syncWaitTimer(ui.Untrack(phase.Get), st.Page.Peek())
 	ui.OnCleanup(stopTick)
 
 	rawError := ui.NewMemo(func() string {
@@ -868,7 +924,7 @@ func dragOverlay(st *State) {
 func programTrack(st *State) {
 	hover := ui.NewSignal(false)
 	hoverX := ui.NewSignal(float32(-1))
-	tip := ui.NewSignal("")
+	tip := ui.NewSignal("即将播放")
 	horizon := motion.Follow(func() float32 { return float32(media.Budget(appliedSeconds(st)).Director.Milliseconds()) })
 	height := func() s.Length {
 		if hover.Get() {
@@ -894,6 +950,22 @@ func programTrack(st *State) {
 		}
 	})
 	const pastMS = 20000
+	markAt := func(x, w float32) (live.ProgramMark, bool) {
+		m := st.Monitor.Peek()
+		h := max(1, horizon.Peek())
+		start := m.NowMS - pastMS
+		scale := w / (pastMS + h)
+		for _, mark := range m.Marks {
+			if mark.PeakMS < start || mark.PeakMS > m.NowMS {
+				continue
+			}
+			cx := float32(mark.PeakMS-start) * scale
+			if x >= cx-6 && x <= cx+6 {
+				return mark, true
+			}
+		}
+		return live.ProgramMark{}, false
+	}
 	visit := func(w float32, draw func(l, r float32, span live.ProgramSpan, future bool)) {
 		m := st.Monitor.Peek()
 		h := max(1, horizon.Peek())
@@ -926,10 +998,20 @@ func programTrack(st *State) {
 	}
 	track.OnPointerMove(func(x, _ float32) {
 		hoverX.Set(x)
+		w := track.LayoutBounds().W
+		if hover.Peek() || track.LayoutBounds().H >= 24 {
+			if mark, ok := markAt(x, w); ok {
+				tip.Set("高能刻度 · " + highlightKindLabel(mark.Kind) + " · " + markTagsLabel(mark.Tags))
+				return
+			}
+		}
 		label := "即将播放"
-		visit(track.LayoutBounds().W, func(l, r float32, v live.ProgramSpan, _ bool) {
+		visit(w, func(l, r float32, v live.ProgramSpan, _ bool) {
 			if x >= l && x < r {
 				label = ui.Untrack(func() string { return sourceName(st, v.Source) })
+				if v.DirectorReason != "" {
+					label += " · " + reasonLabel(v.DirectorReason)
+				}
 				words := []rune(strings.TrimSpace(v.Text))
 				if len(words) > 0 {
 					label += " · " + string(words[:min(len(words), 18)])
@@ -937,23 +1019,50 @@ func programTrack(st *State) {
 			}
 		})
 		tip.Set(label)
+	}).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind != ui.PointerPress || e.Button != 0 {
+			return
+		}
+		if !hover.Peek() && track.LayoutBounds().H < 24 {
+			return
+		}
+		mark, ok := markAt(e.X, track.LayoutBounds().W)
+		if !ok || mark.Exported || !mark.Exportable {
+			return
+		}
+		st.startHighlightEventExport(mark.ID)
 	}).Draw(func(p *ui.Painter, r ui.Rect) {
 		pal := st.Theme.Palette.Peek()
 		now := r.W * pastMS / (pastMS + max(1, horizon.Peek()))
-		p.Fill(ui.Rect{X: r.X + now, Y: r.Y, W: r.W - now, H: r.H}, pal.Border.Strong, 0)
+		futureBg := pal.Border.Strong
+		seamCol := pal.Stage.Canvas
+		if !pal.Dark {
+			futureBg = pal.Stage.Track.Over(pal.Stage.Panel)
+			seamCol = pal.Surface.Elevated
+		}
+		p.Fill(ui.Rect{X: r.X + now, Y: r.Y, W: r.W - now, H: r.H}, futureBg, 0)
+		segRadius := float32(0)
+		if r.H >= 24 {
+			m := st.StageTheme.Controls.Peek()
+			segRadius = m.Concentric(m.InnerRadius, m.Space(theme.Space04))
+		}
 		visit(r.W, func(l, end float32, v live.ProgramSpan, future bool) {
-			col := pal.FamilyOf(ui.Untrack(func() int { return st.hue(v.Source) })).Foreground
+			fam := pal.FamilyOf(ui.Untrack(func() int { return st.hue(v.Source) }))
+			col := fam.Foreground.Alpha(.82)
+			if !pal.Dark {
+				col = fam.Muted.Alpha(.94)
+			}
 			seg := ui.Rect{X: r.X + l, Y: r.Y, W: end - l, H: r.H}
-			p.Fill(seg, col.Alpha(.82), 0)
-			p.Line(seg.X, seg.Y, seg.X, seg.Y+seg.H, 1, pal.Stage.Canvas.Alpha(.6))
+			p.Fill(seg, col, segRadius)
+			p.Line(seg.X, seg.Y, seg.X, seg.Y+seg.H, 1, seamCol.Alpha(.65))
 			if future {
 				for x := l + 2; x < end; x += 5 {
 					d := min(r.H, end-x)
-					p.Line(r.X+x, r.Y+r.H, r.X+x+d, r.Y+r.H-d, 1, pal.Stage.Canvas.Alpha(.34))
+					p.Line(r.X+x, r.Y+r.H, r.X+x+d, r.Y+r.H-d, 1, seamCol.Alpha(.40))
 				}
 			}
 			if v.JCut {
-				p.Line(seg.X, seg.Y+seg.H, seg.X+min(4, seg.W), seg.Y, 1, pal.Stage.Canvas)
+				p.Line(seg.X, seg.Y+seg.H, seg.X+min(4, seg.W), seg.Y, 1, seamCol)
 			}
 		})
 		p.Line(r.X+now, r.Y, r.X+now, r.Y+r.H, 1, pal.Text.Heading)
@@ -968,9 +1077,46 @@ func programTrack(st *State) {
 				ahead := p.ShapeText("即将播放", attr, 75)
 				p.Text(ahead, r.X+now+7, r.Y+4, pal.Text.Heading)
 			}
+			m := st.Monitor.Peek()
+			h := max(1, horizon.Peek())
+			start := m.NowMS - pastMS
+			scale := r.W / (pastMS + h)
+			for _, mark := range m.Marks {
+				if mark.PeakMS < start || mark.PeakMS > m.NowMS {
+					continue
+				}
+				cx := r.X + float32(mark.PeakMS-start)*scale
+				col := pal.Status.Warning.Foreground
+				if mark.Kind == live.HighlightBoomerang {
+					col = pal.Accent.Foreground
+				}
+				if mark.Exported {
+					col = col.Alpha(0.45)
+				}
+				cy := r.Y + 4
+				var path ui.Path
+				path.MoveTo(cx, cy-2).LineTo(cx+2, cy).LineTo(cx, cy+2).LineTo(cx-2, cy).Close()
+				if !pal.Dark {
+					var rim ui.Path
+					rim.MoveTo(cx, cy-3).LineTo(cx+3, cy).LineTo(cx, cy+3).LineTo(cx-3, cy).Close()
+					rimAlpha := float32(0.88)
+					if mark.Exported {
+						rimAlpha = 0.45
+					}
+					p.FillPath(&rim, pal.Surface.Elevated.Alpha(rimAlpha))
+				}
+				p.FillPath(&path, col)
+			}
 		}
 	})
-	ui.Effect(func() { st.Monitor.Get(); horizon.Get(); hoverX.Get(); st.Theme.Palette.Get(); track.Repaint() })
+	ui.Effect(func() {
+		st.Monitor.Get()
+		horizon.Get()
+		hoverX.Get()
+		hover.Get()
+		st.Theme.Palette.Get()
+		track.Repaint()
+	})
 }
 
 func loudnessMeter(st *State) {

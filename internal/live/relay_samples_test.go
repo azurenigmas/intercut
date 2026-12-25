@@ -57,8 +57,11 @@ func TestRecordedRelay(t *testing.T) {
 		var holds []int
 		var last int64
 		single := 0
+		exposure := map[string]int64{}
+		rewards := map[string]int{}
 		measure := func(src *source, until int64) {
 			holds = append(holds, int(until-last))
+			exposure[src.profile.ID] += until - last
 			if src.profile.IsOfficial {
 				return
 			}
@@ -88,6 +91,9 @@ func TestRecordedRelay(t *testing.T) {
 			}
 			outgoing := p.active.source
 			now = commitFixture(t, p, n) / 48
+			if n.bonusKind != "" {
+				rewards[n.bonusKind]++
+			}
 			speakers[n.source.profile.ID]++
 			measure(outgoing, now)
 			last = now
@@ -104,5 +110,6 @@ func TestRecordedRelay(t *testing.T) {
 			t.Errorf("%ds: relay stalled, %d cuts, longest hold %dms, speakers %v", delay, len(holds)-1, holds[len(holds)-1], speakers)
 		}
 		t.Logf("delay=%d duration=%dms cuts=%d single=%d p50=%dms p95=%dms max=%dms speakers=%v", delay, sample.End, len(holds)-1, single, holds[len(holds)/2], holds[len(holds)*95/100], holds[len(holds)-1], speakers)
+		t.Logf("exposure_ms=%v rewarded_cuts=%v", exposure, rewards)
 	}
 }

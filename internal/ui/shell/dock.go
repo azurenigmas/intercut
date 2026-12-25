@@ -543,40 +543,57 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 								action(st.saveRooms([]string{key}, true))
 							},
 						}, func() {
-							sourceAvatar(st, st.preset(room), nil)
-							ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
-								components.Label(st.StageTheme, func() string { return byKey.Get()[key].Name }, theme.TextLabel, false).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
-								ui.Show(func() bool { return byKey.Get()[key].IsOfficial }, func() {
-									components.Badge(st.StageTheme, "官方", components.BadgeAccent)
-								})
-							})
-							ui.Box().PassThrough(true).Style(
-								s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-								s.Dynamic(func() s.Attr {
-									m := st.StageTheme.Controls.Get()
-									p := st.StageTheme.Palette.Get()
-									sz := m.InlineHeight - theme.Space04
-									if canHover() {
-										return s.Of(s.Width(sz), s.Height(sz), s.Radius(sz/2), s.Background(p.Accent.Hint))
+							ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Dynamic(func() s.Attr {
+								p := st.StageTheme.Palette.Get()
+								op := float32(1)
+								if p.Dark && st.nonMatchOnly() {
+									op = 0.42
+								}
+								return s.Of(s.Gap(st.StageTheme.Controls.Get().Space(theme.Space10)), s.Opacity(op))
+							})).Children(func() {
+								ui.Box().PassThrough(true).Style(s.NoShrink(true), s.Opacity(func() float32 {
+									if !st.StageTheme.Palette.Get().Dark && st.nonMatchOnly() {
+										return 0.62
 									}
-									return s.Of(s.Width(sz), s.Height(sz), s.Radius(sz/2))
-								}),
-							).Children(func() {
-								ui.Show(canHover, func() {
-									ui.Icon(icons.Plus.SVG()).Style(s.Dynamic(func() s.Attr {
-										sz := st.StageTheme.Controls.Get().InlineIcon
-										return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.StageTheme.Palette.Get().Accent.Foreground))
+									return 1
+								})).Children(func() {
+									sourceAvatar(st, st.preset(room), nil)
+								})
+								ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
+									components.Label(st.StageTheme, func() string { return byKey.Get()[key].Name }, theme.TextLabel, false).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
+										p := st.StageTheme.Palette.Get()
+										if !p.Dark && st.nonMatchOnly() {
+											return s.TextColor(p.Stage.Muted)
+										}
+										return s.TextColor(p.Text.Default)
 									}))
-								}, func() {
-									components.StaticDot(st.StageTheme, nil)
+									ui.Show(func() bool { return byKey.Get()[key].IsOfficial }, func() {
+										components.Badge(st.StageTheme, "官方", components.BadgeAccent)
+									})
+								})
+								ui.Box().PassThrough(true).Style(
+									s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+									s.Dynamic(func() s.Attr {
+										m := st.StageTheme.Controls.Get()
+										p := st.StageTheme.Palette.Get()
+										sz := m.InlineHeight - theme.Space04
+										if canHover() {
+											return s.Of(s.Width(sz), s.Height(sz), s.Radius(sz/2), s.Background(p.Accent.Hint))
+										}
+										return s.Of(s.Width(sz), s.Height(sz), s.Radius(sz/2))
+									}),
+								).Children(func() {
+									ui.Show(canHover, func() {
+										ui.Icon(icons.Plus.SVG()).Style(s.Dynamic(func() s.Attr {
+											sz := st.StageTheme.Controls.Get().InlineIcon
+											return s.Of(s.Width(sz), s.Height(sz), s.TextColor(st.StageTheme.Palette.Get().Accent.Foreground))
+										}))
+									}, func() {
+										components.StaticDot(st.StageTheme, nil)
+									})
 								})
 							})
-						}).Style(s.Opacity(func() float32 {
-							if st.nonMatchOnly() {
-								return .42
-							}
-							return 1
-						}))
+						})
 					})
 				})
 			})
@@ -626,9 +643,27 @@ func dockRosterView(st *State, presence *roomPresence, page roomPage, online boo
 									Label:    "本场 " + room.Name,
 									Disabled: func() bool { return true },
 								}, func() {
-									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space10), s.Opacity(0.42)).Children(func() {
-										sourceAvatar(st, st.preset(room), nil)
-										components.Label(st.StageTheme, func() string { return byKey.Get()[key].Name }, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
+									ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space10), s.Opacity(func() float32 {
+										if st.StageTheme.Palette.Get().Dark {
+											return 0.42
+										}
+										return 1
+									})).Children(func() {
+										ui.Box().PassThrough(true).Style(s.NoShrink(true), s.Opacity(func() float32 {
+											if !st.StageTheme.Palette.Get().Dark {
+												return 0.58
+											}
+											return 1
+										})).Children(func() {
+											sourceAvatar(st, st.preset(room), nil)
+										})
+										components.Label(st.StageTheme, func() string { return byKey.Get()[key].Name }, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
+											p := st.StageTheme.Palette.Get()
+											if !p.Dark {
+												return s.TextColor(p.Stage.Muted)
+											}
+											return s.TextColor(p.Text.Default)
+										}))
 									})
 									components.Label(st.StageTheme, func() string {
 										return [...]string{"状态未知", "检测中", "", "未开播"}[presence.status(room)]
@@ -745,7 +780,7 @@ func sourceCard(st *State, caster func() config.Caster, editing func() bool) {
 
 	components.StudioCard(st.StageTheme, isPlaying, ink, func() {
 		line(func() {
-			components.OnAirBar(st.StageTheme, isPlaying, ink)
+			components.OnAirBar(st.StageTheme, func() bool { return isPlaying() || st.TempFocus.Get() == initial.ID }, ink)
 			sourceAvatar(st, st.preset(initial), sourceFlight(casterKey(initial)))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space02)).Children(func() {
 				components.Label(st.StageTheme, func() string { return caster().Name }, theme.TextLabel, false).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
@@ -973,6 +1008,9 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 							room, known := findSource(st.Workspace.Peek().Library, k)
 							ui.Box().Style(ui.Animate(motion.Control), s.Opacity(func() float32 {
 								if !known || presence.status(room) != platform.Online {
+									if !st.StageTheme.Palette.Get().Dark {
+										return .52
+									}
 									return .38
 								}
 								return 1
@@ -981,11 +1019,15 @@ func quickGroups(st *State, presence *roomPresence, used func()) {
 					})
 					components.Label(st.StageTheme, func() string { return group().Name }, theme.TextLabel, false).Style(
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium),
-						s.Opacity(func() float32 {
+						s.Dynamic(func() s.Attr {
+							p := st.StageTheme.Palette.Get()
 							if disabled() {
-								return 0.44
+								if !p.Dark {
+									return s.Of(s.Opacity(1), s.TextColor(p.Stage.Muted))
+								}
+								return s.Of(s.Opacity(0.44), s.TextColor(p.Text.Default))
 							}
-							return 1
+							return s.Of(s.Opacity(1), s.TextColor(p.Text.Default))
 						}),
 					)
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space06), s.NoShrink(true)).Children(func() {
@@ -1051,17 +1093,30 @@ func tally(st *State, id string) {
 		return s.Of(s.Width(sz), s.Height(sz))
 	})).Draw(func(p *ui.Painter, r ui.Rect) {
 		v := ui.Untrack(func() live.Status { return statusFor(st, id) })
-		col := st.StageTheme.Palette.Peek().FamilyOf(ui.Untrack(func() int { return st.hue(id) })).Foreground
+		pal := st.StageTheme.Palette.Peek()
+		col := pal.FamilyOf(ui.Untrack(func() int { return st.hue(id) })).Foreground
 		switch {
 		case v.Lost:
-			col = col.Alpha(.15)
+			alpha := float32(.15)
+			if !pal.Dark {
+				alpha = .38
+			}
+			col = col.Alpha(alpha)
 		case id == st.PlayingSource.Peek():
 			p.Fill(r, col, r.W/2)
 			return
 		case st.PlayingSource.Peek() != "" && ui.Untrack(st.phase) == phaseLive, v.Tracking == align.StateLocked:
-			col = col.Alpha(.22)
+			alpha := float32(.22)
+			if !pal.Dark {
+				alpha = .48
+			}
+			col = col.Alpha(alpha)
 		case v.Bytes > 0:
-			col = col.Alpha(.52)
+			alpha := float32(.52)
+			if !pal.Dark {
+				alpha = .72
+			}
+			col = col.Alpha(alpha)
 		default:
 			pulseDot(p, r.X+r.W/2, r.Y+r.H/2, col, 520)
 			return

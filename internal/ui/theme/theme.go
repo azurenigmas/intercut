@@ -27,7 +27,9 @@ func DefaultSettings() Settings {
 
 // Normalized clamps font size and fills zero fields with safe defaults.
 func (s Settings) Normalized() Settings {
-	s.Appearance = Starfield
+	if s.Appearance != Daybreak {
+		s.Appearance = Starfield
+	}
 	if int(s.Accent) >= len(AllAccents) {
 		s.Accent = Halo
 	}
@@ -54,6 +56,9 @@ func (s Settings) MyGoTheme() *ui.Theme {
 
 func (n Settings) nativeTheme(p Palette) *ui.Theme {
 	t := ui.DarkTheme()
+	if !p.Dark {
+		t = ui.LightTheme()
+	}
 	k := scaleFactor(n.UIFontSize)
 	t.Dark = p.Dark
 	t.Background = p.Surface.Background
@@ -80,6 +85,11 @@ func (n Settings) nativeTheme(p Palette) *ui.Theme {
 	t.ScrollbarWidth = 6 * k
 	t.Inverse = p.Surface.Inverse
 	t.InverseText = p.Text.OnInverse
+	if p.StageControls && !p.Dark {
+		base := Resolve(p.Appearance, p.AccentKind)
+		t.Inverse = base.Surface.Inverse
+		t.InverseText = base.Text.OnInverse
+	}
 	t.Radius = DefaultControls.Radius * k
 	t.Spacing = Space04 * k
 	t.FontSize = n.UIFontSize
@@ -91,7 +101,7 @@ func (n Settings) nativeTheme(p Palette) *ui.Theme {
 // HexBackground formats the resolved optical backdrop color as #rrggbb for
 // initial OS window creation before the first GPU frame paints.
 func (s Settings) HexBackground() string {
-	bg := s.Palette().Surface.VideoWell
+	bg := s.Palette().Surface.VignetteEdge
 	return fmt.Sprintf("#%02x%02x%02x", bg.R, bg.G, bg.B)
 }
 
@@ -146,6 +156,14 @@ func (st *Store) NativeTheme() *ui.Theme {
 func (st *Store) Bind(c *ui.Context) {
 	ui.Effect(func() {
 		c.SetTheme(st.NativeTheme())
+	})
+}
+
+// SetAppearance selects between Starfield (dark) and Daybreak (light).
+func (st *Store) SetAppearance(a Appearance) {
+	st.Settings.Update(func(cur Settings) Settings {
+		cur.Appearance = a
+		return cur.Normalized()
 	})
 }
 

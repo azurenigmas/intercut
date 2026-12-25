@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/azurenigmas/intercut/internal/ui/components"
 	"github.com/azurenigmas/intercut/internal/ui/icons"
@@ -76,7 +77,12 @@ func specimenView(st *State) {
 								)
 							}),
 						)
-						ui.Text("Starfield 暖曜石语义色板 · Oklab 色彩插值 · Liquid Glass 液态玻璃 · LivePose GPU 动效").Style(
+						ui.Text(func() string {
+							if st.Theme.Palette.Get().Dark {
+								return "Starfield 暖曜石语义色板 · Oklab 色彩插值 · Liquid Glass 液态玻璃 · LivePose GPU 动效"
+							}
+							return "Daybreak 晨曦暖白语义色板 · Oklab 色彩插值 · Liquid Glass 液态玻璃 · LivePose GPU 动效"
+						}).Style(
 							ui.Animate(motion.ThemeSurface),
 							s.Dynamic(func() s.Attr {
 								sz := st.Theme.Settings.Get().UIFontSize
@@ -89,11 +95,33 @@ func specimenView(st *State) {
 						)
 					})
 				})
-				components.Button(st.Theme, components.ButtonOptions{
-					Label:   "进入导播舞台",
-					Icon:    icons.Monitor,
-					Kind:    components.PrimaryButton,
-					OnClick: func() { st.setPage(Stage) },
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
+					specApp := ui.NewSignal(appearanceIndex(st.Theme.Settings.Peek().Appearance))
+					ui.Watch(specApp.Get, func(i, prev int) {
+						if i == prev {
+							return
+						}
+						if i == 1 {
+							st.Theme.SetAppearance(theme.Daybreak)
+						} else {
+							st.Theme.SetAppearance(theme.Starfield)
+						}
+					})
+					ui.Effect(func() {
+						if idx := appearanceIndex(st.Theme.Settings.Get().Appearance); idx != specApp.Peek() {
+							specApp.Set(idx)
+						}
+					})
+					components.Segmented(st.Theme, specApp, "实验室外观主题", []components.SegmentItem{
+						{Label: "深色", Icon: icons.Moon},
+						{Label: "浅色", Icon: icons.Sun},
+					}, false, st.sfxTick)
+					components.Button(st.Theme, components.ButtonOptions{
+						Label:   "进入导播舞台",
+						Icon:    icons.Monitor,
+						Kind:    components.PrimaryButton,
+						OnClick: func() { st.setPage(Stage) },
+					})
 				})
 			})
 			components.HairlineH(st.Theme)
@@ -107,7 +135,7 @@ func specimenView(st *State) {
 					).Children(func() {
 						// Card 1: Unified Starfield Palette + Derived Optical/Stage Tokens + Scale
 						components.ElevatedCard(st.Theme, func() {
-							components.SectionHeader(st.Theme, "统一语义色板与光学衍生层", "Starfield · Oklab")
+							components.SectionHeader(st.Theme, "统一语义色板与光学衍生层", "Starfield / Daybreak · Oklab")
 							ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Wrap(true)).Children(func() {
 								surfaceSwatch(st, "Background", "主背景", func(p theme.Palette) s.Color { return p.Surface.Background })
 								surfaceSwatch(st, "Elevated", "浮层面板", func(p theme.Palette) s.Color { return p.Surface.Elevated })
@@ -330,6 +358,92 @@ func specimenView(st *State) {
 										)
 									})
 								}
+							})
+						})
+
+						// Card 5: Design System Calibration (Concentric / HighlightRow / StagePopoverPanel / Toast Action)
+						components.ElevatedCard(st.Theme, func() {
+							components.SectionHeader(st.Theme, "设计系统校准", "Concentric / HighlightRow / StagePopoverPanel / Toast Action")
+							radiusSample := func(label string, radius func(theme.ControlMetrics) float32) {
+								ui.Column().Style(
+									s.Align(s.Center),
+									s.Dynamic(func() s.Attr {
+										return s.Of(s.Gap(st.Theme.Controls.Get().Space(theme.Space06)))
+									}),
+								).Children(func() {
+									ui.Box().Style(
+										s.Width(56), s.Height(56), s.BorderWidth(theme.Rim),
+										ui.Animate(motion.ThemeSurface),
+										s.Dynamic(func() s.Attr {
+											p := st.Theme.Palette.Get()
+											m := st.Theme.Controls.Get()
+											return s.Of(
+												s.Radius(radius(m)),
+												s.Background(p.Surface.Inset),
+												s.BorderColor(p.Border.Default),
+											)
+										}),
+									)
+									components.Label(st.Theme, func() string {
+										m := st.Theme.Controls.Get()
+										return fmt.Sprintf("%s · %.1f", label, radius(m))
+									}, theme.TextCaption, true)
+								})
+							}
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space16), s.Wrap(true)).Children(func() {
+								radiusSample("PanelRadius", func(m theme.ControlMetrics) float32 { return m.PanelRadius })
+								radiusSample("Concentric(PanelRadius, Space12)", func(m theme.ControlMetrics) float32 {
+									return m.Concentric(m.PanelRadius, m.Space(theme.Space12))
+								})
+								radiusSample("ButtonRadius(InlineHeight)", func(m theme.ControlMetrics) float32 {
+									return m.ButtonRadius(m.InlineHeight)
+								})
+							})
+
+							components.HairlineH(st.Theme)
+
+							ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
+								specimenExport := func() {
+									st.notify(ui.Toast{Title: "示例：导出该条高能", Timeout: 2 * time.Second})
+								}
+								components.HighlightRow(st.Theme, components.HighlightRowOptions{
+									Label:    "高能爆发",
+									Evidence: "官方高能 · 弹幕共振",
+									Age:      "12 秒前",
+									OnExport: specimenExport,
+								})
+								components.HighlightRow(st.Theme, components.HighlightRowOptions{
+									Label:    "毒奶反转",
+									Evidence: "多路共振 · 反转",
+									Age:      "34 秒前",
+									OnExport: specimenExport,
+								})
+							})
+
+							components.HairlineH(st.Theme)
+
+							ui.Column().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+								components.StagePopoverPanel(ui.Box(), st.Theme, func() float32 {
+									return theme.DefaultLayout.StagePopoverWide
+								}).Children(func() {
+									components.Label(st.Theme, "StagePopoverPanel 静态示例", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+									components.HairlineH(st.Theme)
+									components.Label(st.Theme, "与舞台弹层相同的玻璃、内边距与同心圆角", theme.TextCaption, true)
+								})
+							})
+
+							components.Button(st.Theme, components.ButtonOptions{
+								Label: "演示带动作通知",
+								Kind:  components.OutlinedButton,
+								Size:  components.CompactButton,
+								OnClick: func() {
+									c.AddToast(ui.Toast{
+										ID: "specimen-action", Title: "示例通知",
+										Description: "Action 按钮由 MyGo Toast 提供",
+										Action:      "知道了",
+										Timeout:     6 * time.Second,
+									})
+								},
 							})
 						})
 					})

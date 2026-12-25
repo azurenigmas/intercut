@@ -31,6 +31,8 @@ func TestDesignBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	forbidden := regexp.MustCompile(`ui\.(Spring\(|Transition\{|SpringOptions\{|NewTimeline\(|ButtonBase\()|theme\.Resolve\(|s\.(Hex\(|RGBA\(|FontSize\([0-9]|Radius\([0-9])`)
+	popoverWrite := regexp.MustCompile(`(?:DelayOpen|QualityOpen|ReplayOpen)\.Set\(`)
+	literalSpacing := regexp.MustCompile(`s\.(?:Padding|Gap)\([0-9]`)
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -41,6 +43,16 @@ func TestDesignBoundaries(t *testing.T) {
 		}
 		if m := forbidden.Find(src); m != nil {
 			t.Errorf("%s: use shared theme, components or motion for %s", name, m)
+		}
+		if name != "state.go" {
+			if m := popoverWrite.Find(src); m != nil {
+				t.Errorf("%s: use setPopover or togglePopover instead of %s", name, m)
+			}
+		}
+		if name == "replay.go" || name == "steering.go" {
+			if m := literalSpacing.Find(src); m != nil {
+				t.Errorf("%s: new stage code must use 4 DIP spacing tokens for %s", name, m)
+			}
 		}
 		fs := token.NewFileSet()
 		file, err := parser.ParseFile(fs, name, src, 0)
@@ -72,5 +84,39 @@ func TestDesignBoundaries(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestNoInlineSVGOutsideIcons(t *testing.T) {
+	for _, pattern := range []string{"*.go", "../components/*.go"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			src, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(src), "<svg") || strings.Contains(string(src), "MustParseSVG") {
+				t.Errorf("%s: inline SVG must live in internal/ui/icons", name)
+			}
+		}
+	}
+}
+
+func TestSpecimenIncludesDesignCalibration(t *testing.T) {
+	src, err := os.ReadFile("specimen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	for _, want := range []string{"HighlightRow(", "StagePopoverPanel(", "Concentric("} {
+		if !strings.Contains(text, want) {
+			t.Errorf("specimen.go missing design calibration call %s", want)
+		}
 	}
 }

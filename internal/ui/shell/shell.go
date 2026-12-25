@@ -21,6 +21,21 @@ func View(st *State) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	st.Theme.Bind(c)
+	if st.OnAppearance != nil {
+		type appearanceKey struct {
+			appearance theme.Appearance
+			live       bool
+		}
+		ui.Watch(func() appearanceKey {
+			return appearanceKey{
+				appearance: st.Theme.Settings.Get().Appearance,
+				live:       st.Page.Get() == Stage && st.hasPicture.Get(),
+			}
+		}, func(_, _ appearanceKey) {
+			st.OnAppearance(st.Theme.Settings.Peek())
+		})
+	}
+	st.toast = c.AddToast
 	bindSettings(c, st)
 	ui.Effect(func() { st.diagOn.Store(st.diagnostics.Get()) })
 
@@ -57,17 +72,18 @@ func View(st *State) {
 			cancelIdle = nil
 		}
 		st.idle.Set(false)
-		if st.Page.Peek() == Stage && !st.FullScreen.Peek() && st.PreviewLive.Peek() && st.hasPicture.Peek() && !st.InspectorOpen.Peek() && !st.DelayOpen.Peek() && !st.QualityOpen.Peek() {
+		if st.Page.Peek() == Stage && !st.FullScreen.Peek() && st.PreviewLive.Peek() && st.hasPicture.Peek() && !st.InspectorOpen.Peek() && st.popover() == PopoverNone {
 			cancelIdle = c.After(3*time.Second, func() { st.idle.Set(true) })
 		}
 	}
 	type chromeState struct {
-		page                                  Page
-		full                                  bool
-		picture, open, menu, quality, running bool
+		page                                           Page
+		full                                           bool
+		picture, open, delay, quality, replay, running bool
 	}
 	ui.Watch(func() chromeState {
-		return chromeState{st.Page.Get(), st.FullScreen.Get(), st.hasPicture.Get(), st.InspectorOpen.Get(), st.DelayOpen.Get(), st.QualityOpen.Get(), st.PreviewLive.Get()}
+		return chromeState{st.Page.Get(), st.FullScreen.Get(), st.hasPicture.Get(), st.InspectorOpen.Get(),
+			st.DelayOpen.Get(), st.QualityOpen.Get(), st.ReplayOpen.Get(), st.PreviewLive.Get()}
 	}, func(_, _ chromeState) { wake() })
 	ui.Watch(st.FullScreen.Get, func(_, _ bool) {
 		stopFullExitTimer()
@@ -114,10 +130,8 @@ func View(st *State) {
 			st.finishGuide()
 		case st.FullScreen.Peek():
 			st.fullscreen(false)
-		case st.DelayOpen.Peek():
-			st.DelayOpen.Set(false)
-		case st.QualityOpen.Peek():
-			st.QualityOpen.Set(false)
+		case st.popover() != PopoverNone:
+			st.setPopover(PopoverNone)
 		case st.offer.Peek().key != "":
 			st.dismissOffer()
 		case st.Page.Peek() == Specimen:
@@ -203,7 +217,7 @@ func View(st *State) {
 		ui.Animate(motion.ThemeSurface),
 		s.Dynamic(func() s.Attr {
 			p := st.Theme.Palette.Get()
-			return s.Of(s.Background(p.Surface.VideoWell), s.TextColor(p.Text.Default))
+			return s.Of(s.Background(p.Surface.VignetteEdge), s.TextColor(p.Text.Default))
 		}),
 	)
 
@@ -234,7 +248,7 @@ func View(st *State) {
 func bindSettings(c *ui.Context, st *State) {
 	current := func() config.InterfaceSettings {
 		a := st.Theme.Settings.Get()
-		return config.InterfaceSettings{Accent: int(a.Accent), FontSize: a.UIFontSize, ClipboardOff: !st.ClipboardWatch.Get(), HideDock: !st.AutoDock.Get(), Diagnostics: st.diagnostics.Get(), SoundOff: !st.SoundFX.Get()}
+		return config.InterfaceSettings{Appearance: int(a.Appearance), Accent: int(a.Accent), FontSize: a.UIFontSize, ClipboardOff: !st.ClipboardWatch.Get(), HideDock: !st.AutoDock.Get(), Diagnostics: st.diagnostics.Get(), SoundOff: !st.SoundFX.Get()}
 	}
 	var reverting bool
 	ui.Watch(current, func(next, prev config.InterfaceSettings) {
@@ -252,7 +266,7 @@ func bindSettings(c *ui.Context, st *State) {
 		ws.Interface = &next
 		if err := st.storeWorkspace(ws); err != nil {
 			reverting = true
-			st.Theme.Settings.Set(theme.Settings{Appearance: theme.Starfield, Accent: theme.Accent(prev.Accent), UIFontSize: prev.FontSize})
+			st.Theme.Settings.Set(theme.Settings{Appearance: theme.Appearance(prev.Appearance), Accent: theme.Accent(prev.Accent), UIFontSize: prev.FontSize}.Normalized())
 			st.ClipboardWatch.Set(!prev.ClipboardOff)
 			st.AutoDock.Set(!prev.HideDock)
 			st.diagnostics.Set(prev.Diagnostics)

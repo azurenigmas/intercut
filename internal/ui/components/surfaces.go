@@ -24,13 +24,17 @@ func ElevatedCard(st *theme.Store, fn func()) ui.Element {
 		Style(s.Dynamic(func() s.Attr {
 			p := st.Palette.Get()
 			m := st.Controls.Get()
-			return s.Of(
+			attr := s.Of(
 				s.Padding(m.Space(theme.Space16)),
 				s.Gap(m.Space(theme.Space12)),
 				s.Radius(m.PanelRadius),
 				s.Background(p.Surface.Elevated),
 				s.BorderColor(p.Border.Default),
 			)
+			if !p.Dark {
+				attr = s.Of(attr, s.Shadow(s.BoxShadow{Y: 1, Blur: 5, Color: s.RGBA(24, 24, 22, 0.045)}))
+			}
+			return attr
 		})).
 		Children(fn)
 }
@@ -517,17 +521,22 @@ func ActionRow(st *theme.Store, opts ActionRowOptions, body func()) ui.Element {
 			dis := opts.Disabled != nil && opts.Disabled()
 			attr := s.Of(s.Gap(m.Space(theme.Space10)), s.Padding(m.Space(theme.Space08), m.Space(theme.Space10)), s.Radius(m.ButtonRadius(m.RowHeight)))
 			if dis {
-				return s.Of(attr, s.Hover(s.Background(s.Transparent)), s.Pressed(s.Scale(1)))
+				op := float32(1)
+				if p.Dark {
+					op = 0.5
+				}
+				return s.Of(attr, s.Opacity(op), s.Hover(s.Background(s.Transparent)), s.Pressed(s.Scale(1)))
 			}
 			return s.Of(
 				attr,
+				s.Opacity(1),
 				s.Hover(s.Background(p.Stage.Hover)),
 				s.Pressed(s.Background(p.Stage.Selected), s.Scale(0.985)),
 				s.FocusVisible(s.BorderColor(p.Border.Focused)),
 			)
 		}))
 	if opts.Disabled != nil {
-		el.Disabled(opts.Disabled)
+		el.Disabled(opts.Disabled).DimDisabled(false)
 	}
 	if opts.OnHover != nil {
 		el.OnHover(opts.OnHover)

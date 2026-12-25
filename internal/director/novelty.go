@@ -56,25 +56,7 @@ func RedundancyScore(prevText, curText string) float64 {
 	}
 
 	// 1. Character bigram Jaccard + Szymkiewicz-Simpson blend.
-	b1 := runeBigrams(r1)
-	b2 := runeBigrams(r2)
-	bigramSim := 0.0
-	if len(b1) > 0 && len(b2) > 0 {
-		inter := 0
-		for k := range b1 {
-			if _, ok := b2[k]; ok {
-				inter++
-			}
-		}
-		union := len(b1) + len(b2) - inter
-		minLen := len(b1)
-		if len(b2) < minLen {
-			minLen = len(b2)
-		}
-		jaccard := float64(inter) / float64(union)
-		overlap := float64(inter) / float64(minLen)
-		bigramSim = 0.55*jaccard + 0.45*overlap
-	}
+	bigramSim := bigramSimilarityRunes(r1, r2)
 
 	// 2. Domain tactical term overlap (catches paraphrased repetition of the same event).
 	termSim := 0.0
@@ -90,6 +72,39 @@ func RedundancyScore(prevText, curText string) float64 {
 		return 0.65*bigramSim + 0.35*termSim
 	}
 	return bigramSim
+}
+
+func bigramSimilarityRunes(r1, r2 []rune) float64 {
+	b1 := runeBigrams(r1)
+	b2 := runeBigrams(r2)
+	if len(b1) == 0 || len(b2) == 0 {
+		return 0
+	}
+	inter := 0
+	for k := range b1 {
+		if _, ok := b2[k]; ok {
+			inter++
+		}
+	}
+	union := len(b1) + len(b2) - inter
+	minLen := len(b1)
+	if len(b2) < minLen {
+		minLen = len(b2)
+	}
+	jaccard := float64(inter) / float64(union)
+	overlap := float64(inter) / float64(minLen)
+	return 0.55*jaccard + 0.45*overlap
+}
+
+// rawBigramSimilarity is the plain bigram similarity before the legacy negation
+// shortcut in RedundancyScore can zero a pair out.
+func rawBigramSimilarity(prevText, curText string) float64 {
+	r1 := cleanRunes(prevText)
+	r2 := cleanRunes(curText)
+	if len(r1) < 4 || len(r2) < 4 {
+		return 0
+	}
+	return bigramSimilarityRunes(r1, r2)
 }
 
 func cleanRunes(s string) []rune {

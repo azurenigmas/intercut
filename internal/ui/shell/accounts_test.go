@@ -63,6 +63,8 @@ func TestAccountIntroAndSettings(t *testing.T) {
 		t.Fatal("settings dialog")
 	}
 	press("完成")
+	tt.Scroll(ui.Point{X: 320, Y: 300}, 0, 180)
+	wait()
 	press("重新开始")
 	press("跳过")
 	if st.accountsOpen.Peek() {

@@ -183,6 +183,14 @@ func (p *programme) dropLookahead() {
 	p.history = nil
 	p.fairnessPool = nil
 	p.fairnessStart = 0
+	p.evView = nil
+	p.skip = nil
+	// Drop only the unpublished tail of the audio table and start a new
+	// continuity; already emitted audio keeps its original record.
+	if a := s.audioInit(); len(a.spans) > 0 || a.epoch > 0 {
+		a.truncate(p.emitted)
+		a.continuity++
+	}
 	cfg := media.DefaultLookaheadMasterConfig()
 	cfg.TargetLUFS = s.opts.Settings.TargetLUFS
 	cfg.TruePeakDB = s.opts.Settings.TruePeakDB

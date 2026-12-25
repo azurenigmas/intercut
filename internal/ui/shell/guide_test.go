@@ -81,7 +81,29 @@ func TestGuideAndSystemLibrary(t *testing.T) {
 	press("下一步")
 	press("高")
 	press("下一步")
-	if !tt.HasText("待机中") {
+	if !tt.HasText("非比赛") || !tt.HasText("待机中") {
+		t.Fatal(tt.Texts())
+	}
+	press("下一步")
+	if !tt.HasText("高能爆发") || !tt.HasText("F9") || !tt.HasText("N") {
+		t.Fatal(tt.Texts())
+	}
+	st.NewExportDir = func(string) (string, error) { t.Fatal("trial called NewExportDir"); return "", nil }
+	st.OpenPath = func(string) error { t.Fatal("trial called OpenPath"); return nil }
+	press("导出")
+	if !tt.HasText("演示预览，未写入文件；正式导出会保存成片目录与同名 ZIP") {
+		t.Fatal(tt.Texts())
+	}
+	press("句末换人")
+	if !tt.HasText("在当前解说句末切到下一位主播，无安全切点时不硬切") {
+		t.Fatal(tt.Texts())
+	}
+	press("导出高能")
+	if !tt.HasText("直接导出当前可用高能片段，没有时只提示不改存") {
+		t.Fatal(tt.Texts())
+	}
+	press("按住聚焦")
+	if !tt.HasText("按住临时聚焦对应二路主播，松开后释放，最长 30 秒") {
 		t.Fatal(tt.Texts())
 	}
 	press("开始使用")
@@ -93,6 +115,8 @@ func TestGuideAndSystemLibrary(t *testing.T) {
 	}
 	st.Save = nil
 	st.Apply = nil
+	st.NewExportDir = nil
+	st.OpenPath = nil
 	st.setPage(Preferences)
 	wait()
 	if tt.HasText("进入观赛舞台") || tt.HasText("KPL 系统库") {
@@ -287,6 +311,11 @@ func TestGuidedLayoutAndScale(t *testing.T) {
 			inside("低")
 			press("下一步")
 			inside("待机中")
+			press("下一步")
+			inside("导出")
+			inside("导出高能")
+			inside("句末换人")
+			inside("按住聚焦")
 			press("开始使用")
 			st.setPage(Preferences)
 			tt.Advance(time.Second)
@@ -314,6 +343,117 @@ func TestGuidedLayoutAndScale(t *testing.T) {
 			inside("直播间链接")
 			if u := tt.Untracked(); len(u) > 0 {
 				t.Fatal(u)
+			}
+		}
+	}
+}
+
+func TestGuideUpgradeThemesAndMaxScale(t *testing.T) {
+	t.Chdir("../../..")
+	roster, err := LoadRoster("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Existing v5 user sees only the new revision 6 step and never gets the
+	// first-run account intro dialog.
+	ws := config.Default()
+	ws.GuideVersion = 5
+	st := NewState(theme.DefaultSettings(), ws)
+	st.Accounts = fakeAccounts{}
+	st.SetRoster(roster)
+	st.StartGuideIfNeeded()
+
+	// Trial casters must receive distinct color families from State.sourceHues.
+	trial := newTrial(st)
+	if len(trial.rooms) != 3 {
+		t.Fatalf("expected 3 trial rooms, got %d", len(trial.rooms))
+	}
+	h0 := trial.demo.hue(trial.rooms[0].ID)
+	h1 := trial.demo.hue(trial.rooms[1].ID)
+	if h0 == h1 {
+		t.Fatalf("trial casters share identical hue family %d (%s vs %s)", h0, trial.rooms[0].ID, trial.rooms[1].ID)
+	}
+	if st.guide.Peek() != len(guideSteps)-1 || st.firstGuide {
+		t.Fatalf("v5 upgrade should open last step only: guide=%d first=%v", st.guide.Peek(), st.firstGuide)
+	}
+	tt := ui.NewTesterWith(func() { View(st) }, 640, 500, ui.TesterOptions{ReduceMotion: true})
+	tt.Advance(time.Second)
+	if !tt.HasText("01 / 01") || !tt.HasText("高能与回看") || !tt.HasText("导出") {
+		t.Fatal("missing upgrade step content:", tt.Texts())
+	}
+	click(t, tt, "开始使用")
+	tt.Advance(time.Second)
+	if st.accountsOpen.Peek() || st.Workspace.Peek().GuideVersion != 6 || st.guide.Peek() != -1 {
+		t.Fatalf("unexpected post-upgrade state: accounts=%v ver=%d guide=%d", st.accountsOpen.Peek(), st.Workspace.Peek().GuideVersion, st.guide.Peek())
+	}
+	st.StartGuideIfNeeded()
+	if st.guide.Peek() != -1 {
+		t.Fatal("v6 user should not reopen guide automatically")
+	}
+	tt.Close()
+
+	// Both Starfield (dark) and Daybreak (light) stay within viewport bounds
+	// at 640x500 and 1280x720 with standard (14) and max (20) UI font sizes.
+	for _, app := range []theme.Appearance{theme.Starfield, theme.Daybreak} {
+		for _, size := range [][2]int{{640, 500}, {1280, 720}} {
+			w, h := size[0], size[1]
+			for _, font := range []float32{14, theme.MaxUIFontSize} {
+				s := NewState(theme.Settings{Appearance: app, UIFontSize: font}, config.Default())
+				s.SetRoster(roster)
+				s.ViewportWidth.Set(w)
+				s.ViewportHeight.Set(h)
+				s.StartGuideIfNeeded()
+				gt := ui.NewTesterWith(func() { View(s) }, float32(w), float32(h), ui.TesterOptions{ReduceMotion: true})
+				gt.Advance(time.Second)
+				inside := func(label string) ui.Rect {
+					t.Helper()
+					r, ok := gt.Find(label)
+					if !ok || r.Empty() || r.X < -0.5 || r.Y < -0.5 || r.X+r.W > float32(w)+1 || r.Y+r.H > float32(h)+1 {
+						t.Fatalf("%s %dx%d font %.0f %s = %+v", app.Label(), w, h, font, label, r)
+					}
+					return r
+				}
+				aboveNav := func(navLabel string, labels ...string) {
+					t.Helper()
+					nav := inside(navLabel)
+					for _, label := range labels {
+						r := inside(label)
+						if nav.Y < r.Y+r.H-1 {
+							t.Fatalf("%s %dx%d font %.0f %s overlaps %s: %+v %+v", app.Label(), w, h, font, label, navLabel, r, nav)
+						}
+					}
+				}
+				press := func(label string) { t.Helper(); inside(label); click(t, gt, label); gt.Advance(time.Second) }
+				aboveNav("下一步", "收藏 时间只玩辅", "收藏 可温破大防", "我的主播")
+				press("收藏 时间只玩辅")
+				press("收藏 可温破大防")
+				press("下一步")
+				aboveNav("下一步", "选择 时间只玩辅", "选择 可温破大防", "新建组")
+				press("选择 时间只玩辅")
+				press("选择 可温破大防")
+				press("新建组")
+				press("下一步")
+				aboveNav("下一步", "试播主播组")
+				press("试播主播组")
+				aboveNav("下一步", "可温破大防 · 在播")
+				press("下一步")
+				aboveNav("下一步", "优先整句 60 秒")
+				press("下一步")
+				aboveNav("下一步", "低", "高", "约 50%", "选「低」仍有机会出场，实际按发言与安全切点决定。")
+				press("高")
+				if !gt.HasText("约 67%") {
+					t.Fatalf("%s %dx%d font %.0f missing live preference share: %v", app.Label(), w, h, font, gt.Texts())
+				}
+				press("下一步")
+				aboveNav("下一步", "非比赛", "待机中", "已暂缓追加与剪贴板导入，仍可移除、切组或收藏。")
+				press("下一步")
+				aboveNav("开始使用", "导出", "导出高能", "句末换人", "按住聚焦", "本步仅作演示，不写入文件")
+				press("开始使用")
+				if u := gt.Untracked(); len(u) > 0 {
+					t.Fatalf("%s %dx%d font %.0f untracked: %v", app.Label(), w, h, font, u)
+				}
+				gt.Close()
 			}
 		}
 	}

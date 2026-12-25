@@ -358,10 +358,12 @@ func (s *LookaheadScheduler) Schedule(profiles []CasterProfile, segments []Segme
 		t = cutEnd
 	}
 
+	cuts = coalesceCuts(cuts)
+	cuts = correctGreedySeams(cuts, segments, windowStartMs, windowEndMs, s.MatchZeroByCaster)
 	return Plan{
 		WindowStartMs: windowStartMs,
 		WindowEndMs:   windowEndMs,
-		Cuts:          coalesceCuts(cuts),
+		Cuts:          cuts,
 	}, nil
 }
 

@@ -472,3 +472,88 @@ func TestScenePreviews(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func TestAppearanceDaybreakToggleAndPersist(t *testing.T) {
+	var saved config.Workspace
+	var failSave bool
+	var windowDark []bool
+	ws := config.Default()
+	st := NewState(theme.DefaultSettings(), ws)
+	st.Save = func(next config.Workspace) error {
+		if failSave {
+			return errors.New("disk full")
+		}
+		saved = next
+		return nil
+	}
+	st.OnAppearance = func(cfg theme.Settings) {
+		windowDark = append(windowDark, cfg.Palette().Dark)
+	}
+	tt := ui.NewTesterWith(func() { View(st) }, 1280, 800, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+
+	// Default starts in Starfield (dark).
+	if !st.Theme.Palette.Peek().Dark {
+		t.Fatal("default appearance should be dark")
+	}
+	openSection(tt, Settings)
+	click(t, tt, "浅色")
+	tt.Advance(400 * time.Millisecond)
+	if st.Theme.Palette.Peek().Dark || st.Theme.Settings.Peek().Appearance != theme.Daybreak {
+		t.Fatalf("did not switch to Daybreak: %+v", st.Theme.Settings.Peek())
+	}
+	if saved.Interface == nil || saved.Interface.Appearance != int(theme.Daybreak) {
+		t.Fatalf("Daybreak appearance not persisted: %+v", saved.Interface)
+	}
+	if len(windowDark) == 0 || windowDark[len(windowDark)-1] {
+		t.Fatalf("window theme callback did not switch to light: %v", windowDark)
+	}
+
+	if dir := os.Getenv("INTERCUT_PREVIEW_LIGHT"); dir != "" {
+		capture := func(name string) {
+			tt.Advance(600 * time.Millisecond)
+			img := tt.Image()
+			f, err := os.Create(dir + "/" + name + ".png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+		}
+		capture("settings-light")
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(400 * time.Millisecond)
+		capture("home-light")
+		click(t, tt, welcomeAction)
+		tt.Advance(600 * time.Millisecond)
+		capture("stage-standby-light")
+		click(t, tt, "展开导播舱")
+		tt.Advance(600 * time.Millisecond)
+		capture("stage-dock-light")
+		st.setPage(Specimen)
+		tt.Advance(600 * time.Millisecond)
+		capture("specimen-light")
+		st.setPage(Settings)
+		tt.Advance(400 * time.Millisecond)
+	}
+
+	// Failed persistence rolls back cleanly.
+	failSave = true
+	click(t, tt, "深色")
+	tt.Advance(400 * time.Millisecond)
+	if st.Theme.Settings.Peek().Appearance != theme.Daybreak {
+		t.Fatalf("failed save did not roll back to Daybreak: %+v", st.Theme.Settings.Peek())
+	}
+	failSave = false
+
+	// Restoring from persisted workspace starts directly in Daybreak.
+	restored := NewState(theme.DefaultSettings(), saved)
+	if restored.Theme.Palette.Peek().Dark || restored.Theme.Settings.Peek().Appearance != theme.Daybreak {
+		t.Fatalf("restored state did not preserve Daybreak: %+v", restored.Theme.Settings.Peek())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+}

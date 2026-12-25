@@ -41,6 +41,40 @@ type ReplayBundle struct {
 	TruePeakDB float64
 	PCM        []float32
 	Shots      []ReplayShot
+	// Meta and Markers are only set for an explicitly authorized highlight
+	// export. Normal replay exports keep them nil and the manifest/XML only
+	// carry their original fields.
+	Meta    *ReplayExportMeta
+	Markers []ReplayMarker
+	// Authorize is consulted before encoding and again immediately before
+	// publication. A non-nil error aborts the export without touching the
+	// destination paths or leaving a published directory behind.
+	Authorize func() error
+}
+
+// replayRename is a test seam for the two-step publication (directory then
+// archive) so the rollback path can be exercised deterministically.
+var replayRename = os.Rename
+
+// CheckReplayDestination verifies that neither the output directory nor its
+// ZIP archive exists. It is exported so callers can fail fast on a conflict
+// before snapshotting or encoding anything.
+func CheckReplayDestination(directory string) error {
+	if directory == "" {
+		return errors.New("empty replay destination")
+	}
+	directory, err := filepath.Abs(directory)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{directory, directory + ".zip"} {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("replay destination already exists: %s", path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // WriteReplay renders frame-exact, ordered MP4 shots and muxes the same shots
@@ -57,18 +91,23 @@ func WriteReplay(ctx context.Context, ffmpeg, directory string, b ReplayBundle) 
 		}
 		frames += shot.Frames
 	}
-	if frames*LiveRate/int64(b.FPS)*2 != int64(len(b.PCM)) {
+	span := frames * LiveRate / int64(b.FPS)
+	if span*2 != int64(len(b.PCM)) {
 		return errors.New("replay audio length does not match the timeline")
 	}
-	var err error
+	markers, err := normalizeReplayMarkers(b.Meta, b.Markers, frames, span)
+	if err != nil {
+		return err
+	}
 	directory, err = filepath.Abs(directory)
 	if err != nil {
 		return err
 	}
-	for _, path := range []string{directory, directory + ".zip"} {
-		if _, err := os.Lstat(path); err == nil {
-			return fmt.Errorf("replay destination already exists: %s", path)
-		} else if !errors.Is(err, os.ErrNotExist) {
+	if err := CheckReplayDestination(directory); err != nil {
+		return err
+	}
+	if b.Authorize != nil {
+		if err := b.Authorize(); err != nil {
 			return err
 		}
 	}
@@ -105,11 +144,13 @@ func WriteReplay(ctx context.Context, ffmpeg, directory string, b ReplayBundle) 
 		fmt.Fprintf(&concat, "file '%s'\nduration %.9f\n", name, float64(shot.Frames)/float64(b.FPS))
 	}
 	manifest, err := json.MarshalIndent(struct {
-		FPS    int    `json:"fps"`
-		Frames int64  `json:"frames"`
-		Audio  string `json:"audio"`
-		Shots  []item `json:"shots"`
-	}{b.FPS, frames, "programme.wav", items}, "", "  ")
+		FPS        int               `json:"fps"`
+		Frames     int64             `json:"frames"`
+		Audio      string            `json:"audio"`
+		Shots      []item            `json:"shots"`
+		ExportMeta *ReplayExportMeta `json:"export_meta,omitempty"`
+		Markers    []ReplayMarker    `json:"markers,omitempty"`
+	}{b.FPS, frames, "programme.wav", items, b.Meta, markers}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -133,23 +174,55 @@ func WriteReplay(ctx context.Context, ffmpeg, directory string, b ReplayBundle) 
 	if err := os.Remove(filepath.Join(output, "concat.txt")); err != nil {
 		return err
 	}
-	if err := writePremiereXML(filepath.Join(output, "premiere.xml"), directory, b.Shots, width, height, b.FPS, frames); err != nil {
+	if err := writePremiereXML(filepath.Join(output, "premiere.xml"), directory, b.Shots, width, height, b.FPS, frames, markers); err != nil {
 		return err
 	}
 	archive := filepath.Join(stage, "output.zip")
 	if err := zipReplay(ctx, output, archive); err != nil {
 		return err
 	}
+	return finishReplay(ctx, directory, output, archive, b.Authorize)
+}
+
+// finishReplay publishes the staged directory and then its archive. The two
+// renames cannot be committed atomically; if the second step fails, the newly
+// published directory is rolled back without touching any pre-existing file.
+func finishReplay(ctx context.Context, directory, output, archive string, authorize func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := os.Rename(output, directory); err != nil {
+	if authorize != nil {
+		if err := authorize(); err != nil {
+			return err
+		}
+	}
+	if err := CheckReplayDestination(directory); err != nil {
 		return err
 	}
-	if err := os.Rename(archive, directory+".zip"); err != nil {
-		return errors.Join(err, os.Rename(directory, output))
+	if err := replayRename(output, directory); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return rollbackReplay(directory, output, err)
+	}
+	// Re-check the archive target after publishing the directory: another
+	// writer could have created it between the two steps.
+	if _, err := os.Lstat(directory + ".zip"); err == nil {
+		return rollbackReplay(directory, output, fmt.Errorf("replay destination already exists: %s.zip", directory))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return rollbackReplay(directory, output, err)
+	}
+	if err := replayRename(archive, directory+".zip"); err != nil {
+		return rollbackReplay(directory, output, err)
 	}
 	return nil
+}
+
+func rollbackReplay(directory, restore string, cause error) error {
+	if err := replayRename(directory, restore); err != nil {
+		return fmt.Errorf("replay archive publishing failed: %w; rollback failed, partial export remains at %s: %v", cause, directory, err)
+	}
+	return fmt.Errorf("replay archive publishing failed: %w; published directory rolled back", cause)
 }
 
 func muxReplay(ctx context.Context, ffmpeg, directory string, ceiling float64) error {

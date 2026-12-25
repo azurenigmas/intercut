@@ -29,7 +29,8 @@ func accountResolve(ctx context.Context, in platform.Input) (platform.Stream, er
 	if err != nil || !saved || ctx.Err() != nil {
 		return platform.Stream{}, platform.ErrNoStream
 	}
-	if k == platform.Bilibili {
+	switch k {
+	case platform.Bilibili:
 		cookies, err := accountSession(k).Cookies.List(mygo.CookieFilter{URL: "https://api.live.bilibili.com/"})
 		if err == nil {
 			for _, cookie := range cookies {
@@ -39,6 +40,34 @@ func accountResolve(ctx context.Context, in platform.Input) (platform.Stream, er
 			}
 		}
 		return platform.Stream{}, platform.ErrNoStream
+	case platform.Huya:
+		if cookies, err := accountSession(k).Cookies.List(mygo.CookieFilter{URL: "https://www.huya.com/"}); err == nil {
+			var scoped []*http.Cookie
+			for _, cookie := range cookies {
+				if (cookie.Name == "udb_uid" || cookie.Name == "yyuid") && cookie.Value != "" {
+					scoped = append(scoped, &http.Cookie{Name: cookie.Name, Value: cookie.Value})
+				}
+			}
+			if len(scoped) > 0 {
+				if s, err := platform.HuyaPlayInfo(ctx, in, scoped); err == nil {
+					return s, nil
+				}
+			}
+		}
+	case platform.Douyu:
+		if cookies, err := accountSession(k).Cookies.List(mygo.CookieFilter{URL: "https://www.douyu.com/"}); err == nil {
+			var scoped []*http.Cookie
+			for _, cookie := range cookies {
+				if (cookie.Name == "acf_auth" || cookie.Name == "dy_did") && cookie.Value != "" {
+					scoped = append(scoped, &http.Cookie{Name: cookie.Name, Value: cookie.Value})
+				}
+			}
+			if len(scoped) > 0 {
+				if s, err := platform.DouyuPlayInfo(ctx, in, scoped); err == nil {
+					return s, nil
+				}
+			}
+		}
 	}
 	return resolveWithSession(ctx, in, accountSession(k))
 }
@@ -121,13 +150,28 @@ func roomResolver(ffprobe string) platform.Chain {
 }
 func guestResolver(ffprobe string) platform.Chain {
 	return platform.Chain{Timeout: 12 * time.Second, ForCapture: true,
-		Layers: []platform.StreamResolver{platform.ResolverFunc(func(ctx context.Context, in platform.Input) (platform.Stream, error) {
-			if in.Room.Platform == platform.Bilibili {
-				return platform.BilibiliPlayInfo(ctx, in, nil)
-			}
-			return platform.CLI(streamlinkPath(), "streamlink").Resolve(ctx, in)
-		}), platform.ResolverFunc(platform.PublicHTML),
-			platform.CLI(os.Getenv("INTERCUT_YTDLP"), "yt-dlp")},
+		Layers: []platform.StreamResolver{
+			platform.ResolverFunc(func(ctx context.Context, in platform.Input) (platform.Stream, error) {
+				switch in.Room.Platform {
+				case platform.Bilibili:
+					return platform.BilibiliPlayInfo(ctx, in, nil)
+				case platform.Huya:
+					return platform.HuyaPlayInfo(ctx, in, nil)
+				case platform.Douyu:
+					return platform.DouyuPlayInfo(ctx, in, nil)
+				default:
+					return platform.Stream{}, platform.ErrNoStream
+				}
+			}),
+			platform.ResolverFunc(func(ctx context.Context, in platform.Input) (platform.Stream, error) {
+				if in.Room.Platform == platform.Bilibili {
+					return platform.Stream{}, platform.ErrNoStream
+				}
+				return platform.CLI(streamlinkPath(), "streamlink").Resolve(ctx, in)
+			}),
+			platform.ResolverFunc(platform.PublicHTML),
+			platform.CLI(os.Getenv("INTERCUT_YTDLP"), "yt-dlp"),
+		},
 		Probe: platform.Probe(ffprobe),
 	}
 }

@@ -27,11 +27,55 @@ const (
 	Specimen
 )
 
+// StagePopover names the one stage popover allowed open at a time.
+type StagePopover uint8
+
+const (
+	PopoverNone StagePopover = iota
+	PopoverDelay
+	PopoverQuality
+	PopoverReplay
+)
+
+// popover reads the three boolean popover signals back into the single
+// state machine value. PopoverBase dismisses its own signal (outside press
+// or Escape), so the owner reads the enum live instead of caching it.
+func (st *State) popover() StagePopover {
+	if st.DelayOpen.Peek() {
+		return PopoverDelay
+	}
+	if st.QualityOpen.Peek() {
+		return PopoverQuality
+	}
+	if st.ReplayOpen.Peek() {
+		return PopoverReplay
+	}
+	return PopoverNone
+}
+
+// setPopover writes the three signals so at most one is true. It plays no
+// sound and reads no other signal.
+func (st *State) setPopover(p StagePopover) {
+	st.DelayOpen.Set(p == PopoverDelay)
+	st.QualityOpen.Set(p == PopoverQuality)
+	st.ReplayOpen.Set(p == PopoverReplay)
+}
+
+// togglePopover closes p when it is open and otherwise opens it alone.
+func (st *State) togglePopover(p StagePopover) {
+	if st.popover() == p {
+		st.setPopover(PopoverNone)
+		return
+	}
+	st.setPopover(p)
+}
+
 // DelayOptions maps the segmented control to the three lookahead tiers.
 var DelayOptions = [...]int{12, 30, 60}
 
 type State struct {
 	activeCount     *ui.Memo[int]
+	activeRooms     *ui.Memo[map[string]bool]
 	exclusiveRoom   *ui.Memo[string]
 	currentPhase    *ui.Memo[monitorPhase]
 	rooms           []config.Caster
@@ -47,14 +91,18 @@ type State struct {
 	diagnostics     *ui.Signal[bool]
 	cancelPasteHint func()
 	pasteHint       *ui.Signal[string]
+	cancelSteerHint func()
 	prefsTab        int
 
 	FullScreen     *ui.Signal[bool]
 	fullExitShown  *ui.Signal[bool]
 	fullExitHover  *ui.Signal[bool]
 	SetFullScreen  func(bool)
+	OnAppearance   func(theme.Settings)
+	OnGPUReady     func(ui.Preferences)
 	DelayOpen      *ui.Signal[bool]
 	QualityOpen    *ui.Signal[bool]
+	ReplayOpen     *ui.Signal[bool]
 	CheckRoom      func(context.Context, platform.Source) platform.Presence
 	Theme          *theme.Store
 	StageTheme     *theme.Store
@@ -107,11 +155,23 @@ type State struct {
 	DragPoint     func() ui.Point
 	sortOrder     *ui.Signal[[]string]
 
-	bitmap        *ui.Bitmap
-	cameraBitmap  *ui.Bitmap
-	camera        *ui.Signal[cameraView]
-	cameraView    ui.Element
-	hasPicture    *ui.Signal[bool]
+	bitmap       *ui.Bitmap
+	cameraBitmap *ui.Bitmap
+	camera       *ui.Signal[cameraView]
+	cameraView   ui.Element
+	hasPicture   *ui.Signal[bool]
+
+	// Replay is the narrow live-session surface injected by cmd/intercut.
+	Replay        func() ReplayService
+	Post          func(func())
+	NewExportDir  func(kind string) (string, error)
+	OpenPath      func(string) error
+	exportBusy    *ui.Signal[string]
+	SteerHint     *ui.Signal[string]
+	TempFocus     *ui.Signal[string]
+	focusLease    live.FocusLease
+	stopFocusCap  func()
+	toast         func(ui.Toast) string
 	clipboardText *ui.Signal[string]
 	offer         *ui.Signal[importOffer]
 	importFlight  *ui.Signal[string]
@@ -133,6 +193,9 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 	syncLibrary(&workspace)
 	prefs := workspace.Interface
 	if prefs != nil {
+		if prefs.Appearance != 0 {
+			initial.Appearance = theme.Appearance(prefs.Appearance)
+		}
 		initial.Accent = theme.Accent(prefs.Accent)
 		initial.UIFontSize = prefs.FontSize
 	}
@@ -159,6 +222,7 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 		fullExitHover:  ui.NewSignal(false),
 		DelayOpen:      ui.NewSignal(false),
 		QualityOpen:    ui.NewSignal(false),
+		ReplayOpen:     ui.NewSignal(false),
 		sortOrder:      ui.NewSignalFunc([]string(nil), nil),
 		Theme:          appearance,
 		StageTheme:     appearance.ForStage(),
@@ -196,6 +260,9 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 		importFlight:   ui.NewSignal(""),
 		linkInput:      ui.NewSignal(""),
 		dismissed:      make(map[string]bool),
+		exportBusy:     ui.NewSignal(""),
+		SteerHint:      ui.NewSignal(""),
+		TempFocus:      ui.NewSignal(""),
 	}
 	st.presence = newPresenceHub()
 	st.diagOn.Store(st.diagnostics.Peek())
@@ -203,18 +270,39 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 		Enabled: func() bool { return st.SoundFX.Peek() },
 		Muted:   st.soundBlocked,
 	})
+	// Rebuild the input filter only when the workspace changes.
+	st.activeRooms = ui.NewMemoFunc(func() map[string]bool {
+		casters := st.Workspace.Get().Casters
+		active := make(map[string]bool, len(casters))
+		for i := range casters {
+			c := &casters[i]
+			if c.Enabled && !c.Muted {
+				active[c.ID] = true
+			}
+		}
+		return active
+	}, maps.Equal)
 	// Session.Status reports actual readers, not all configured rooms.
 	// An isolated non-match reader is the current direct feed. A non-match
 	// background reader in a healthy pool must never lock the whole dock.
 	st.exclusiveRoom = ui.NewMemo(func() string {
-		var alive []live.Status
-		for _, v := range st.Status.Get() {
-			if !v.Lost {
-				alive = append(alive, v)
+		var id string
+		var kind content.Kind
+		alive := 0
+		statuses := st.Status.Get()
+		for i := range statuses {
+			v := &statuses[i]
+			if v.Lost {
+				continue
 			}
+			alive++
+			if alive > 1 {
+				return ""
+			}
+			id, kind = v.ID, v.Content
 		}
-		if len(alive) == 1 && alive[0].Content == content.NonMatch {
-			return alive[0].ID
+		if alive == 1 && kind == content.NonMatch {
+			return id
 		}
 		return ""
 	})
@@ -260,6 +348,11 @@ func NewState(initial theme.Settings, workspace config.Workspace) *State {
 }
 
 func (st *State) MarkNativeWindow() { st.hasWindow = true }
+
+// LiveBackdrop reports whether the stage is currently displaying live video.
+func (st *State) LiveBackdrop() bool {
+	return st.Page.Peek() == Stage && st.hasPicture.Peek()
+}
 
 func (st *State) hue(id string) int {
 	if v, ok := st.sourceHues.Get()[id]; ok {
@@ -309,8 +402,8 @@ func (st *State) setPage(page Page) {
 	if page != Stage {
 		st.closePaste()
 		st.InspectorOpen.Set(false)
-		st.DelayOpen.Set(false)
-		st.QualityOpen.Set(false)
+		st.setPopover(PopoverNone)
+		st.releaseTempFocus()
 		if st.FullScreen.Peek() {
 			st.fullscreen(false)
 		}
@@ -331,27 +424,38 @@ func (st *State) setPage(page Page) {
 func sameMonitor(a, b live.ProgramMonitor) bool {
 	return a.NowMS == b.NowMS && a.Direct == b.Direct && a.AppliedDelay == b.AppliedDelay &&
 		a.MeterReady == b.MeterReady && a.Levels == b.Levels &&
-		slices.Equal(a.History, b.History) && slices.Equal(a.Plan, b.Plan)
+		slices.Equal(a.History, b.History) && slices.Equal(a.Plan, b.Plan) &&
+		slices.Equal(a.Marks, b.Marks)
 }
 
 // Discard retired inputs from snapshots queued before a workspace edit.
 func (st *State) UpdateMonitor(statuses []live.Status, monitor live.ProgramMonitor) {
-	ws := st.Workspace.Peek()
-	active := make(map[string]bool, len(ws.Casters))
-	for _, c := range ws.Casters {
-		if c.Enabled && !c.Muted {
-			active[c.ID] = true
+	active := st.activeRooms.Peek()
+	existing := st.Status.Peek()
+	different := false
+	kept := 0
+	for i := range statuses {
+		v := &statuses[i]
+		if !active[v.ID] {
+			continue
 		}
-	}
-	current := make([]live.Status, 0, len(statuses))
-	for _, v := range statuses {
-		if active[v.ID] {
-			current = append(current, v)
+		if !different && (kept >= len(existing) || existing[kept] != *v) {
+			different = true
 		}
+		kept++
 	}
-	st.Status.Set(current)
+	if different || kept != len(existing) {
+		current := make([]live.Status, 0, kept)
+		for i := range statuses {
+			v := &statuses[i]
+			if active[v.ID] {
+				current = append(current, *v)
+			}
+		}
+		st.Status.Set(current)
+	}
 	if ui.Untrack(st.nonMatchOnly) {
-		st.DelayOpen.Set(false)
+		st.setPopover(PopoverNone)
 		if st.Page.Peek() != Preferences {
 			st.offer.Set(importOffer{})
 			st.dragOver.Set(false)
@@ -411,7 +515,8 @@ func (st *State) soundBlocked() bool {
 // Do not route stage shortcuts through a text field or an open overlay.
 func (st *State) stageShortcutAllowed(c *ui.Context) bool {
 	return st.Page.Peek() == Stage && !c.FocusTakesText() && st.guide.Peek() < 0 &&
-		!st.accountsOpen.Peek() && !st.versionOpen.Peek() && !st.DelayOpen.Peek() && !st.QualityOpen.Peek()
+		!st.accountsOpen.Peek() && !st.versionOpen.Peek() && !st.DelayOpen.Peek() && !st.QualityOpen.Peek() &&
+		!st.ReplayOpen.Peek()
 }
 
 func (st *State) sfxTick()    { st.Sfx.Play(sfx.Tick) }
@@ -453,8 +558,7 @@ func (st *State) setDock(open, user bool) {
 		return
 	}
 	if open {
-		st.DelayOpen.Set(false)
-		st.QualityOpen.Set(false)
+		st.setPopover(PopoverNone)
 	}
 	st.InspectorOpen.Set(open)
 	if user {

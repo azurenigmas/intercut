@@ -35,6 +35,7 @@ var guideSteps = []guideStep{
 	{3, "随时掌控全场", "在导播舱切换主播组，试试单路静音和多路延迟"},
 	{4, "出场偏好", "试试低、中、高三档。每组独立保存，本场调整只影响本场"},
 	{5, "非比赛", "仅拉取当前房间。确认恢复比赛后再启动其他房间的核验。"},
+	{6, "高能与回看", "导出高能片段或快速回看，延迟导播时可轻按干预"},
 }
 
 func (st *State) StartGuideIfNeeded() {
@@ -86,9 +87,21 @@ func newTrial(st *State) *guideTrial {
 	d.Theme, d.StageTheme = st.Theme, st.StageTheme
 	d.muteSfx = true
 	roster, _ := bundledRoster()
-	d.SetRoster(roster)
+	trialKeys := []string{"bilibili:23908644", "bilibili:11058609", "douyu:36252"}
+	trialRoster := make([]Preset, 0, len(trialKeys))
+	for _, key := range trialKeys {
+		for _, p := range roster {
+			if p.key == key {
+				trialRoster = append(trialRoster, p)
+				break
+			}
+		}
+	}
+	// Seed only the trial rooms so State's own sourceHues allocator assigns
+	// distinct, consistent families without exhausting the 6-color pool.
+	d.SetRoster(trialRoster)
 	t := &guideTrial{demo: d, first: st.guide.Peek(), selected: ui.NewSignalFunc([]string(nil), nil)}
-	for _, key := range []string{"bilibili:23908644", "bilibili:11058609", "douyu:36252"} {
+	for _, key := range trialKeys {
 		if r, ok := findSource(d.systemRooms(), key); ok {
 			t.rooms = append(t.rooms, r)
 		}
@@ -150,6 +163,12 @@ func guideView(st *State) {
 				return "点击手写签名进入试播"
 			case 3:
 				return "自动识别语流并无缝切镜"
+			case 5:
+				return "目标占比按 0.5 : 1 : 2 估算"
+			case 6:
+				return "比赛恢复后自动开放追加"
+			case 7:
+				return "延迟导播时快捷键生效"
 			default:
 				return "可随时在设置中重看指南"
 			}
@@ -164,25 +183,31 @@ func guideView(st *State) {
 			s.Exit(s.Opacity(0), s.Scale(0.985)),
 		)
 		root.Children(func() {
-			compactH := func() bool { return st.ViewportHeight.Get() < 560 }
+			compactH := func() bool {
+				h := st.ViewportHeight.Get()
+				return h < 560 || (h < 680 && st.Theme.Settings.Get().UIFontSize >= 18)
+			}
+			narrow := func() bool { return st.ViewportWidth.Get() < 760 }
 			ui.Column().Style(
 				fullArea, s.Align(s.Center), s.Justify(s.Center),
 				s.Dynamic(func() s.Attr {
-					topPad := theme.DefaultLayout.Titlebar + theme.Space08
+					m := st.Theme.Controls.Get()
 					if compactH() {
-						return s.Padding(topPad, theme.Space20, theme.Space12, theme.Space20)
+						return s.Padding(theme.DefaultLayout.Titlebar+theme.Space04, theme.Space16, theme.Space08, theme.Space16)
 					}
-					return s.Padding(topPad+theme.Space08, theme.Space32, theme.Space24, theme.Space32)
+					topPad := theme.DefaultLayout.Titlebar + m.Space(theme.Space08)
+					return s.Padding(topPad+m.Space(theme.Space08), m.Space(theme.Space32), m.Space(theme.Space24), m.Space(theme.Space32))
 				}),
 			).Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill), s.MaxWidth(600), s.Grow(1), s.MinHeight(0),
 					s.Align(s.Center),
 					s.Dynamic(func() s.Attr {
+						m := st.Theme.Controls.Get()
 						if compactH() {
-							return s.Gap(theme.Space08)
+							return s.Gap(theme.Space04)
 						}
-						return s.Gap(theme.Space12)
+						return s.Gap(m.Space(theme.Space12))
 					}),
 				).Children(func() {
 					// Top brand & step counter bar
@@ -210,7 +235,7 @@ func guideView(st *State) {
 					})
 
 					// Segmented capsule progress rail
-					ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space06)).Children(func() {
+					ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space04)).Children(func() {
 						for i := t.first; i <= last; i++ {
 							stepIdx := i
 							ui.Box().PassThrough(true).Style(
@@ -220,6 +245,9 @@ func guideView(st *State) {
 									cur := index()
 									w := theme.Space16
 									col := p.Border.Default
+									if !p.Dark {
+										col = p.Border.Strong.Alpha(0.55)
+									}
 									if stepIdx == cur {
 										w = theme.Space32
 										col = p.Accent.Foreground
@@ -241,7 +269,7 @@ func guideView(st *State) {
 							s.Exit(s.Opacity(0), s.Y(-theme.Space04)),
 						).Children(func() {
 							ui.Text(guideSteps[i].title).Style(
-								s.SingleLine(true), s.FontWeight(s.Semibold),
+								s.SingleLine(true), s.MaxWidth(s.Fill), s.Ellipsis("…"), s.TextAlign(s.Center), s.FontWeight(s.Semibold),
 								ui.Animate(motion.ThemeSurface),
 								s.Dynamic(func() s.Attr {
 									sz := st.Theme.Settings.Get().UIFontSize
@@ -256,7 +284,23 @@ func guideView(st *State) {
 									)
 								}),
 							)
-							components.Label(st.Theme, guideSteps[i].prompt, theme.TextSmall, true)
+							ui.Text(guideSteps[i].prompt).Style(
+								s.Width(s.Fill), s.MaxWidth(520), s.TextAlign(s.Center),
+								ui.Animate(motion.ThemeSurface),
+								s.Dynamic(func() s.Attr {
+									sz := st.Theme.Settings.Get().UIFontSize
+									lines := 2
+									if compactH() && sz >= 18 {
+										lines = 1
+									}
+									return s.Of(
+										s.MaxLines(lines),
+										s.FontSize(theme.TextSmall.Size(sz)),
+										s.FixedLineHeight(theme.TextSmall.LineHeight(sz)),
+										s.TextColor(st.Theme.Palette.Get().Text.Muted),
+									)
+								}),
+							)
 						})
 					})
 
@@ -281,24 +325,17 @@ func guideView(st *State) {
 											// Read and validate the silent clip during the preceding step.
 											t.sample = sync.OnceValue(trialFrames)
 											go t.sample()
-											t.signatureStage(advance)
+											t.signatureStage(advance, compactH, narrow)
 										case 3:
-											t.preview()
+											t.preview(compactH, narrow)
 										case 4:
-											t.controls()
+											t.controls(compactH)
 										case 5:
-											ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
-												for _, r := range t.rooms[:2] {
-													pref := ui.NewSignal(config.Normal)
-													line(func() {
-														sourceAvatar(t.demo, t.demo.preset(r), trialAvatar(r.ID))
-														components.Label(t.demo.Theme, r.Name, theme.TextSmall, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-														preferenceSelector(t.demo.Theme, r.Name, pref.Get, func(p config.Preference) error { pref.Set(p); return nil })
-													})
-												}
-											})
+											t.preferencePreview(compactH)
 										case 6:
 											t.nonMatchPreview()
+										case 7:
+											t.replayAndSteer(compactH)
 										}
 									})
 								})
@@ -306,10 +343,11 @@ func guideView(st *State) {
 						}).Style(
 							s.Width(s.Fill), s.MaxWidth(520), s.Align(s.Center), s.Justify(s.Center),
 							s.Dynamic(func() s.Attr {
+								m := st.Theme.Controls.Get()
 								if compactH() {
-									return s.Padding(theme.Space12, theme.Space16)
+									return s.Padding(theme.Space08, theme.Space12)
 								}
-								return s.Padding(theme.Space20, theme.Space24)
+								return s.Padding(m.Space(theme.Space20), m.Space(theme.Space24))
 							}),
 						)
 					})
@@ -325,7 +363,9 @@ func guideView(st *State) {
 							OnClick:  func() { t.demo.Page.Set(Home); st.guide.Set(index() - 1) },
 						})
 						spacer()
-						components.Label(st.Theme, statusHint, theme.TextCaption, true).ContentTransition(motion.TextMorph)
+						components.Label(st.Theme, statusHint, theme.TextCaption, true).
+							Style(s.Shrink(1), s.MinWidth(0), s.Ellipsis("…"), s.TextAlign(s.Center)).
+							ContentTransition(motion.TextMorph)
 						spacer()
 						ui.Show(func() bool { return index() == last }, func() {
 							components.Button(st.Theme, components.ButtonOptions{
@@ -412,8 +452,7 @@ func (t *guideTrial) pick(step int) {
 								}
 							})
 						})
-						components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-						spacer()
+						components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(s.Medium))
 						components.Badge(d.Theme, "直播中", components.BadgeSuccess)
 						if step == 0 {
 							components.FavoriteButton(d.Theme, components.FavoriteButtonOptions{
@@ -446,10 +485,10 @@ func (t *guideTrial) pick(step int) {
 						return d.Workspace.Get().Groups[0].Name
 					}
 					return "待建主播组"
-				}, theme.TextSmall, false).Style(s.FontWeight(s.Medium))
+				}, theme.TextSmall, false).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(s.Medium))
 				if step == 0 {
 					ui.Text(func() string { return fmt.Sprintf("%d / 2", len(d.Workspace.Get().Library)) }).Style(
-						s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"),
+						s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"), s.NoShrink(true),
 						s.Dynamic(func() s.Attr {
 							sz := d.Theme.Settings.Get().UIFontSize
 							return s.Of(s.FontSize(theme.TextCaption.Size(sz)), s.TextColor(d.Theme.Palette.Get().Text.Muted))
@@ -461,7 +500,7 @@ func (t *guideTrial) pick(step int) {
 					})
 				}
 				spacer()
-				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Gap(theme.Space04)).Children(func() {
 					for _, r := range t.rooms[:2] {
 						room := r
 						k := casterKey(room)
@@ -489,22 +528,34 @@ func (t *guideTrial) pick(step int) {
 					})
 				}
 			})
-		}).Style(s.Padding(theme.Space08, theme.Space12))
+		}).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			m := d.Theme.Controls.Get()
+			return s.Padding(m.Space(theme.Space08), m.Space(theme.Space12))
+		}))
 	})
 }
 
-func (t *guideTrial) signatureStage(advance func()) {
+func (t *guideTrial) signatureStage(advance func(), compactH, narrow func() bool) {
 	d := t.demo
 	ink, _ := motion.Intro()
 	hover := ui.NewSignal(false)
 	box := ui.Box().
 		OnHover(hover.Set).
 		Style(
-			s.Width(s.Fill), s.Height(156), s.Align(s.Center), s.Justify(s.Center),
+			s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+			s.Dynamic(func() s.Attr {
+				if compactH() {
+					return s.Height(120)
+				}
+				return s.Height(156)
+			}),
 		).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			pal := d.Theme.Palette.Peek()
 			col := pal.Border.Strong.Alpha(0.55)
+			if !pal.Dark {
+				col = pal.Border.Strong.Alpha(0.75)
+			}
 			if hover.Peek() {
 				col = pal.Accent.Foreground.Alpha(0.85)
 			}
@@ -513,11 +564,17 @@ func (t *guideTrial) signatureStage(advance func()) {
 		})
 	ui.Effect(func() { hover.Get(); d.Theme.Palette.Get(); box.Repaint() })
 	box.Children(func() {
-		components.Signature(d.Theme, ink, "试播主播组", func() bool { return true }, advance).Style(s.Width(252), s.AspectRatio(signatureAspect))
+		sigW := func() s.Length {
+			if narrow() || compactH() {
+				return s.Px(min(220, max(168, float32(d.ViewportWidth.Get())*0.38)))
+			}
+			return s.Px(252)
+		}
+		components.Signature(d.Theme, ink, "试播主播组", func() bool { return true }, advance).Style(s.Width(sigW), s.AspectRatio(signatureAspect))
 	})
 }
 
-func (t *guideTrial) preview() {
+func (t *guideTrial) preview(compactH, narrow func() bool) {
 	c := ui.Current()
 	d := t.demo
 	// The two halves of the local programme always air in EDL order,
@@ -530,6 +587,15 @@ func (t *guideTrial) preview() {
 		t.sample = sync.OnceValue(trialFrames)
 	}
 	frames := t.sample()
+	previewW := func() float32 {
+		if compactH() {
+			return 256
+		}
+		if narrow() {
+			return 304
+		}
+		return 368
+	}
 	// Decode one frame ahead. Never publish from the worker or queue stale frames.
 	var ahead func() image.Image
 	predicted := -1
@@ -589,7 +655,7 @@ func (t *guideTrial) preview() {
 
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
 		frame := ui.Box().Style(
-			s.Width(352), s.AspectRatio(16.0/9), s.Overflow(s.Clip),
+			s.Width(func() s.Length { return s.Px(previewW()) }), s.AspectRatio(16.0/9), s.Overflow(s.Clip),
 			s.BorderWidth(theme.Rim),
 			s.Dynamic(func() s.Attr {
 				p := d.StageTheme.Palette.Get()
@@ -615,7 +681,7 @@ func (t *guideTrial) preview() {
 						s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(bandW),
 						ui.LivePose(func() s.Transform {
 							v := sweepProg.Get()
-							return s.Transform{X: (352+bandW)*v - bandW}
+							return s.Transform{X: (ui.Untrack(previewW)+bandW)*v - bandW}
 						}),
 						ui.LiveOpacity(func() float32 {
 							v := sweepProg.Get()
@@ -625,8 +691,13 @@ func (t *guideTrial) preview() {
 							return float32(math.Sin(float64(v)*math.Pi)) * 0.55
 						}),
 					).Draw(func(p *ui.Painter, r ui.Rect) {
+						pal := d.StageTheme.Palette.Peek()
 						col := sourceInk(d, speaker.Peek())
-						edge := d.StageTheme.Palette.Peek().Stage.Text
+						edge := pal.Stage.Text
+						if !pal.Dark {
+							// Video canvas stays dark obsidian in both themes.
+							edge = pal.Stage.Highlight
+						}
 						p.FillGradient(r, ui.LinearGradient{
 							Angle: 90,
 							Stops: []ui.GradientStop{
@@ -641,8 +712,8 @@ func (t *guideTrial) preview() {
 
 					// On-air glass pill matching real stage chrome
 					components.GlassPanel(ui.Row(), d.StageTheme, 0.25).Style(
-						s.Position(s.Absolute), s.Top(theme.Space10), s.Left(theme.Space10),
-						s.Align(s.Center), s.Gap(theme.Space08), s.Padding(theme.Space04, theme.Space10),
+						s.Position(s.Absolute), s.Top(theme.Space08), s.Left(theme.Space08),
+						s.Align(s.Center), s.Gap(theme.Space08), s.Padding(theme.Space04, theme.Space12),
 						s.Dynamic(func() s.Attr {
 							return s.Radius(d.StageTheme.Controls.Get().PillRadius)
 						}),
@@ -665,8 +736,11 @@ func (t *guideTrial) preview() {
 			})
 		})
 
-		// Mini dual-speaker cut timeline indicator
-		bar := ui.Box().PassThrough(true).Style(s.Width(352), s.Height(theme.Space06), s.Radius(theme.Space04), s.Overflow(s.Clip)).Draw(func(p *ui.Painter, r ui.Rect) {
+		// Mini dual-speaker cut timeline indicator matching responsive monitor width
+		bar := ui.Box().PassThrough(true).Style(
+			s.Width(func() s.Length { return s.Px(previewW()) }),
+			s.Height(theme.Space08), s.Radius(theme.Space04), s.Overflow(s.Clip),
+		).Draw(func(p *ui.Painter, r ui.Rect) {
 			pal := d.Theme.Palette.Peek()
 			c0 := pal.FamilyOf(ui.Untrack(func() int { return d.hue(speakers[0].ID) })).Foreground
 			c1 := pal.FamilyOf(ui.Untrack(func() int { return d.hue(speakers[1].ID) })).Foreground
@@ -680,8 +754,139 @@ func (t *guideTrial) preview() {
 				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: half - 1, H: r.H}, c0.Alpha(0.92), 0)
 				p.Fill(ui.Rect{X: r.X + half + 1, Y: r.Y, W: px - half - 1, H: r.H}, c1.Alpha(0.92), 0)
 			}
+			p.Line(r.X+half, r.Y, r.X+half, r.Y+r.H, 1, pal.Surface.Elevated)
 		})
 		ui.Effect(func() { progressRatio.Get(); d.Theme.Palette.Get(); bar.Repaint() })
+
+		ui.Row().Style(
+			s.Width(s.Fill), s.MaxWidth(440),
+			s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space08),
+		).Children(func() {
+			for idx, sp := range speakers {
+				i := idx
+				room := sp
+				isAir := func() bool { return speaker.Get() == room.ID }
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space04), s.MinWidth(0), s.Shrink(1)).Children(func() {
+					components.StaticDot(d.Theme, func() s.Color {
+						col := d.Theme.Palette.Get().FamilyOf(d.hue(room.ID)).Foreground
+						if isAir() {
+							return col
+						}
+						return col.Alpha(0.45)
+					})
+					ui.Text(func() string {
+						if isAir() {
+							return room.Name + " · 在播"
+						}
+						if i == 0 {
+							return room.Name
+						}
+						return room.Name + " · 接力"
+					}).Style(
+						s.SingleLine(true), s.MinWidth(0), s.Ellipsis("…"),
+						ui.Animate(motion.ThemeSurface),
+						s.Dynamic(func() s.Attr {
+							p := d.Theme.Palette.Get()
+							sz := d.Theme.Settings.Get().UIFontSize
+							col := p.Text.Muted
+							if isAir() {
+								col = p.Text.Default
+							}
+							return s.Of(
+								s.FontSize(theme.TextCaption.Size(sz)),
+								s.FixedLineHeight(theme.TextCaption.LineHeight(sz)),
+								s.TextColor(col),
+							)
+						}),
+					)
+				})
+			}
+		})
+	})
+}
+
+func (t *guideTrial) preferencePreview(compactH func() bool) {
+	d := t.demo
+	rooms := t.rooms[:2]
+	prefs := [2]*ui.Signal[config.Preference]{
+		ui.NewSignal(config.Normal),
+		ui.NewSignal(config.Normal),
+	}
+	share := func(idx int) int {
+		w0 := prefs[0].Get().Weight()
+		w1 := prefs[1].Get().Weight()
+		total := w0 + w1
+		if total <= 0 {
+			return 50
+		}
+		if idx == 0 {
+			return int(math.Round(w0 * 100 / total))
+		}
+		return 100 - int(math.Round(w0*100/total))
+	}
+
+	ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		m := d.Theme.Controls.Get()
+		if compactH() {
+			return s.Gap(theme.Space04)
+		}
+		return s.Gap(m.Space(theme.Space08))
+	})).Children(func() {
+		for idx, r := range rooms {
+			i := idx
+			room := r
+			components.ListRow(d.Theme, nil, func() {
+				line(func() {
+					sourceAvatar(d, d.preset(room), trialAvatar(room.ID))
+					components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(s.Medium))
+					components.Label(d.Theme, func() string {
+						return fmt.Sprintf("约 %d%%", share(i))
+					}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"), s.NoShrink(true)).ContentTransition(motion.RollingNumber)
+					preferenceSelector(d.Theme, room.Name, prefs[i].Get, func(p config.Preference) error { prefs[i].Set(p); return nil })
+				})
+			}).Style(s.Dynamic(func() s.Attr {
+				if compactH() {
+					return s.Padding(theme.Space04, theme.Space08)
+				}
+				return s.Of()
+			}))
+		}
+
+		components.InsetWell(d.Theme, func() {
+			bar := ui.Box().PassThrough(true).Style(s.Width(s.Fill), s.Height(theme.Space08), s.Radius(theme.Space04), s.Overflow(s.Clip)).Draw(func(p *ui.Painter, r ui.Rect) {
+				pal := d.Theme.Palette.Peek()
+				c0 := pal.FamilyOf(ui.Untrack(func() int { return d.hue(rooms[0].ID) })).Foreground
+				c1 := pal.FamilyOf(ui.Untrack(func() int { return d.hue(rooms[1].ID) })).Foreground
+				w0 := float32(prefs[0].Peek().Weight())
+				w1 := float32(prefs[1].Peek().Weight())
+				split := r.W * w0 / max(0.01, w0+w1)
+				gap := float32(2)
+				if split > gap {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: split - gap/2, H: r.H}, c0.Alpha(0.85), 0)
+				}
+				if r.W-split > gap {
+					p.Fill(ui.Rect{X: r.X + split + gap/2, Y: r.Y, W: r.W - split - gap/2, H: r.H}, c1.Alpha(0.85), 0)
+				}
+			})
+			ui.Effect(func() { prefs[0].Get(); prefs[1].Get(); d.Theme.Palette.Get(); bar.Repaint() })
+			ui.Text("选「低」仍有机会出场，实际按发言与安全切点决定。").Style(
+				s.Width(s.Fill),
+				s.Dynamic(func() s.Attr {
+					sz := d.Theme.Settings.Get().UIFontSize
+					lines := 2
+					if compactH() && sz >= 18 {
+						lines = 1
+					}
+					return s.Of(s.MaxLines(lines), s.FontSize(theme.TextCaption.Size(sz)), s.FixedLineHeight(theme.TextCaption.LineHeight(sz)), s.TextColor(d.Theme.Palette.Get().Text.Muted))
+				}),
+			)
+		}).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			if compactH() {
+				return s.Padding(theme.Space08, theme.Space12)
+			}
+			m := d.Theme.Controls.Get()
+			return s.Padding(m.Space(theme.Space08), m.Space(theme.Space12))
+		}))
 	})
 }
 
@@ -689,11 +894,20 @@ func (t *guideTrial) nonMatchPreview() {
 	d := t.demo
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
 		for i, room := range t.rooms[:2] {
+			isCurrent := i == 0
 			components.ListRow(d.Theme, nil, func() {
 				line(func() {
-					sourceAvatar(d, d.preset(room), trialAvatar(room.ID))
-					components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					if i == 0 {
+					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space08), s.Opacity(func() float32 {
+						if isCurrent {
+							return 1
+						}
+						return 0.62
+					})).Children(func() {
+						sourceAvatar(d, d.preset(room), trialAvatar(room.ID))
+						components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(s.Medium))
+					})
+					if isCurrent {
+						components.Badge(d.Theme, "非比赛", components.BadgeNeutral)
 						components.Badge(d.Theme, "实时", components.BadgeAccent)
 					} else {
 						components.Badge(d.Theme, "待机中", components.BadgeNeutral)
@@ -701,28 +915,131 @@ func (t *guideTrial) nonMatchPreview() {
 				})
 			})
 		}
+		components.InsetWell(d.Theme, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
+				ui.Icon(icons.Info.SVG()).Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+					sz := d.Theme.Controls.Get().InlineIcon
+					return s.Of(s.Width(sz), s.Height(sz), s.TextColor(d.Theme.Palette.Get().Icon.Muted))
+				}))
+				ui.Text("已暂缓追加与剪贴板导入，仍可移除、切组或收藏。").Style(
+					s.Grow(1), s.MinWidth(0), s.MaxLines(2),
+					s.Dynamic(func() s.Attr {
+						sz := d.Theme.Settings.Get().UIFontSize
+						return s.Of(s.FontSize(theme.TextCaption.Size(sz)), s.FixedLineHeight(theme.TextCaption.LineHeight(sz)), s.TextColor(d.Theme.Palette.Get().Text.Muted))
+					}),
+				)
+			})
+		}).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			m := d.Theme.Controls.Get()
+			return s.Padding(m.Space(theme.Space08), m.Space(theme.Space12))
+		}))
 	})
 }
 
-func (t *guideTrial) controls() {
+func (t *guideTrial) replayAndSteer(compactH func() bool) {
+	d := t.demo
+	note := ui.NewSignal("本步仅作演示，不写入文件")
+	ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		m := d.Theme.Controls.Get()
+		if compactH() {
+			return s.Gap(m.Space(theme.Space04))
+		}
+		return s.Gap(m.Space(theme.Space08))
+	})).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space08)).Children(func() {
+				ui.Icon(icons.Scissors.SVG()).Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+					sz := d.Theme.Controls.Get().InlineIcon
+					return s.Of(s.Width(sz), s.Height(sz), s.TextColor(d.Theme.Palette.Get().Icon.Muted))
+				}))
+				components.Label(d.Theme, "高能与回看", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
+			})
+			components.Label(d.Theme, "最近 60 秒", theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
+		})
+
+		components.HighlightRow(d.Theme, components.HighlightRowOptions{
+			Label:    "高能爆发",
+			Evidence: "官方高能 · 弹幕共振",
+			Age:      "12 秒前",
+			Busy:     func() bool { return false },
+			OnExport: func() { note.Set("演示预览，未写入文件；正式导出会保存成片目录与同名 ZIP") },
+		})
+
+		components.HairlineH(d.Theme)
+
+		shortcuts := []struct {
+			key, label, hint string
+		}{
+			{"F9", "导出高能", "直接导出当前可用高能片段，没有时只提示不改存"},
+			{"N", "句末换人", "在当前解说句末切到下一位主播，无安全切点时不硬切"},
+			{"1–4", "按住聚焦", "按住临时聚焦对应二路主播，松开后释放，最长 30 秒"},
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Wrap(true), s.Dynamic(func() s.Attr {
+			return s.Gap(d.Theme.Controls.Get().Space(theme.Space08))
+		})).Children(func() {
+			for _, sc := range shortcuts {
+				item := sc
+				components.Button(d.Theme, components.ButtonOptions{
+					Label:   item.label,
+					Tooltip: item.hint,
+					Keycaps: []string{item.key},
+					Kind:    components.SubtleButton,
+					Size:    components.CompactButton,
+					Round:   true,
+					OnClick: func() { note.Set(item.hint) },
+				})
+			}
+		})
+
+		ui.Text(note.Get).Style(
+			s.Width(s.Fill), s.MaxLines(2), s.TextAlign(s.Center),
+			s.Dynamic(func() s.Attr {
+				sz := d.Theme.Settings.Get().UIFontSize
+				return s.Of(s.FontSize(theme.TextCaption.Size(sz)), s.FixedLineHeight(theme.TextCaption.LineHeight(sz)), s.TextColor(d.Theme.Palette.Get().Text.Muted))
+			}),
+		).ContentTransition(motion.TextMorph)
+	})
+}
+
+func (t *guideTrial) controls(compactH func() bool) {
 	d := t.demo
 	groups := d.Workspace.Peek().Groups
-	if len(groups) != 2 {
+	if len(groups) < 2 {
+		components.Label(d.Theme, "请在导播舱切换主播组并管理静音与延迟", theme.TextSmall, true)
 		return
 	}
 	group := ui.NewSignal(0)
 	ui.Watch(group.Get, func(i, _ int) { _ = d.useGroup(groups[i].ID) })
-	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space08)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		m := d.Theme.Controls.Get()
+		if compactH() {
+			return s.Gap(theme.Space04)
+		}
+		return s.Gap(m.Space(theme.Space08))
+	})).Children(func() {
 		components.Segmented(d.Theme, group, "试用主播组", []components.SegmentItem{{Label: groups[0].Name}, {Label: groups[1].Name}}, true)
-		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space02)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			if compactH() {
+				return s.Gap(theme.Space02)
+			}
+			return s.Gap(theme.Space04)
+		})).Children(func() {
 			ui.For(func() []config.Caster { return d.Workspace.Get().Casters }, func(r config.Caster) string { return r.ID }, func(r config.Caster) {
 				room := r
 				muted := func() bool { cur, _ := findSource(d.Workspace.Get().Casters, room.ID); return cur.Muted }
+				isFirstActive := func() bool {
+					for _, cur := range d.Workspace.Get().Casters {
+						if !cur.Muted {
+							return cur.ID == room.ID
+						}
+					}
+					return false
+				}
 				components.ListRow(d.Theme, nil, func() {
 					line(func() {
+						components.OnAirBar(d.Theme, isFirstActive, func() s.Color { return d.Theme.Palette.Get().FamilyOf(d.hue(room.ID)).Foreground })
 						sourceAvatar(d, d.preset(room), trialAvatar(room.ID))
-						components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.FontWeight(s.Medium))
-						spacer()
+						components.Label(d.Theme, room.Name, theme.TextLabel, false).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontWeight(s.Medium))
 						components.DynamicBadge(d.Theme, func() string {
 							if muted() {
 								return "已静音"
@@ -748,12 +1065,41 @@ func (t *guideTrial) controls() {
 							OnClick:  func() { _ = d.changeCaster(room.ID, func(v *config.Caster) { v.Muted = !v.Muted }) },
 						})
 					})
-				}).Style(s.Padding(theme.Space04, theme.Space08))
+				}).Style(s.Dynamic(func() s.Attr {
+					if compactH() {
+						return s.Padding(theme.Space02, theme.Space08)
+					}
+					m := d.Theme.Controls.Get()
+					return s.Padding(m.Space(theme.Space04), m.Space(theme.Space08))
+				}))
 			})
 		})
 		components.HairlineH(d.Theme)
-		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06)).Children(func() {
-			delaySelector(d, d.Theme)
+		ui.Column().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			m := d.Theme.Controls.Get()
+			if compactH() {
+				return s.Gap(theme.Space04)
+			}
+			return s.Gap(m.Space(theme.Space08))
+		})).Children(func() {
+			items := make([]components.SegmentItem, 0, len(DelayOptions))
+			for i, n := range DelayOptions {
+				items = append(items, components.SegmentItem{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i]})
+			}
+			ui.Show(func() bool { return compactH() && d.Theme.Settings.Get().UIFontSize >= 18 }, func() {
+				line(func() {
+					components.Label(d.Theme, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium), s.NoShrink(true))
+					spacer()
+					components.Label(d.Theme, func() string { return delayNotes[d.DelayIndex.Get()] }, theme.TextCaption, true).Style(s.Shrink(1), s.MinWidth(0), s.Ellipsis("…"))
+				})
+				components.Segmented(d.Theme, d.DelayIndex, "播放延迟档位", items, true, d.sfxTick)
+			}, func() {
+				delaySelector(d, d.Theme)
+			})
+		})
+		ui.Show(func() bool { return !compactH() }, func() {
+			components.Label(d.Theme, "舞台中按 Ctrl+B 展开导播舱，顶部加号可添加直播间链接", theme.TextCaption, true).
+				Style(s.Width(s.Fill), s.TextAlign(s.Center), s.Ellipsis("…"))
 		})
 	})
 }

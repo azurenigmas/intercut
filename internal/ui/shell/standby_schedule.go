@@ -762,10 +762,10 @@ func standbyHubCard(
 						return !checking && len(keys) > 0
 					}
 					ui.Box().Style(ui.Animate(motion.Control), s.Opacity(func() float32 {
-						if available() {
-							return 1
+						if !available() && store.Palette.Get().Dark {
+							return 0.44
 						}
-						return 0.44
+						return 1
 					})).Children(func() {
 						tip := func() string {
 							keys, checking := presence.groupMembers(st.Workspace.Get(), grp.ID)
@@ -786,12 +786,22 @@ func standbyHubCard(
 							}
 						}, func() {
 							ui.Icon(icons.Folder.SVG()).PassThrough(true).Style(s.Dynamic(func() s.Attr {
+								p := store.Palette.Get()
 								sz := store.Controls.Get().InlineIcon - 1
-								return s.Of(s.Width(sz), s.Height(sz), s.TextColor(store.Palette.Get().Accent.Foreground))
+								col := p.Accent.Foreground
+								if !p.Dark && !available() {
+									col = p.Stage.Muted
+								}
+								return s.Of(s.Width(sz), s.Height(sz), s.TextColor(col))
 							}))
-							slateText(store, grp.Name, theme.TextCaption, inkStage).Style(s.FontWeight(s.Medium))
+							slateText(store, grp.Name, theme.TextCaption, func(p theme.Palette) s.Color {
+								if !p.Dark && !available() {
+									return p.Stage.Muted
+								}
+								return p.Stage.Text
+							}).Style(s.FontWeight(s.Medium))
 							slateFigure(store, strconv.Itoa(len(grp.Members)), theme.TextCaption, inkQuiet)
-						}).Tooltip(tip)
+						}).Disabled(func() bool { return !available() }).DimDisabled(false).Tooltip(tip)
 					})
 				})
 			})
@@ -967,7 +977,12 @@ func broadcastTeamSide(store *theme.Store, t kpl.Team, trailing, dimmed bool, na
 		s.Grow(1), s.Basis(0), s.MinWidth(0),
 		s.Align(s.Center),
 		s.Gap(theme.Space08),
-		s.Opacity(dimmedOpacity(dimmed)),
+		s.Opacity(func() float32 {
+			if store.Palette.Get().Dark {
+				return dimmedOpacity(dimmed)
+			}
+			return 1
+		}),
 	).Children(func() {
 		nameEl := func() ui.Element {
 			return slateText(store, func() string {
@@ -975,15 +990,30 @@ func broadcastTeamSide(store *theme.Store, t kpl.Team, trailing, dimmed bool, na
 					return t.ShortName()
 				}
 				return t.DisplayName()
-			}, theme.TextLabel, inkStage).Style(s.Grow(1), s.MinWidth(0), s.FontWeight(s.Medium))
+			}, theme.TextLabel, func(p theme.Palette) s.Color {
+				if !p.Dark && dimmed {
+					return p.Stage.Muted
+				}
+				return p.Stage.Text
+			}).Style(s.Grow(1), s.MinWidth(0), s.FontWeight(s.Medium))
+		}
+		crest := func() {
+			ui.Box().PassThrough(true).Style(s.NoShrink(true), s.Opacity(func() float32 {
+				if dimmed && !store.Palette.Get().Dark {
+					return 0.6
+				}
+				return 1
+			})).Children(func() {
+				components.TeamCrestBadge(store, t.ShortName(), t.DisplayName(), t.Icon, teamHueIndex(t), 30)
+			})
 		}
 		if trailing {
-			components.TeamCrestBadge(store, t.ShortName(), t.DisplayName(), t.Icon, teamHueIndex(t), 30)
+			crest()
 			nameEl().Style(s.TextAlign(s.Start))
 			return
 		}
 		nameEl().Style(s.TextAlign(s.End))
-		components.TeamCrestBadge(store, t.ShortName(), t.DisplayName(), t.Icon, teamHueIndex(t), 30)
+		crest()
 	})
 }
 
@@ -1132,15 +1162,32 @@ func heroTeam(store *theme.Store, t kpl.Team, dimmed bool, narrow func() bool) {
 		s.Grow(1), s.Basis(0), s.MinWidth(0),
 		s.Align(s.Center),
 		s.Gap(theme.Space08),
-		s.Opacity(dimmedOpacity(dimmed)),
+		s.Opacity(func() float32 {
+			if store.Palette.Get().Dark {
+				return dimmedOpacity(dimmed)
+			}
+			return 1
+		}),
 	).Children(func() {
-		components.TeamCrestBadge(store, t.ShortName(), t.DisplayName(), t.Icon, teamHueIndex(t), 46)
+		ui.Box().PassThrough(true).Style(s.NoShrink(true), s.Opacity(func() float32 {
+			if dimmed && !store.Palette.Get().Dark {
+				return 0.6
+			}
+			return 1
+		})).Children(func() {
+			components.TeamCrestBadge(store, t.ShortName(), t.DisplayName(), t.Icon, teamHueIndex(t), 46)
+		})
 		slateText(store, func() string {
 			if narrow() {
 				return t.ShortName()
 			}
 			return t.DisplayName()
-		}, theme.TextLabel, inkStage).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontWeight(s.Medium))
+		}, theme.TextLabel, func(p theme.Palette) s.Color {
+			if !p.Dark && dimmed {
+				return p.Stage.Muted
+			}
+			return p.Stage.Text
+		}).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontWeight(s.Medium))
 	})
 }
 

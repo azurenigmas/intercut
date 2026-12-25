@@ -72,8 +72,19 @@ func accountRow(st *State, k platform.Kind) {
 	confirm := ui.NewSignal(false)
 	action := LogoutAccount
 	attempt := ui.NewSignal(0)
+	alive := true
+	var seq uint64
+	ui.OnCleanup(func() {
+		alive = false
+		seq++
+	})
 	service, inline := st.Accounts.(ScanService)
 	runDirect := func(a AccountAction) {
+		if !alive || !st.accountsOpen.Peek() {
+			return
+		}
+		seq++
+		id := seq
 		busy.Set(true)
 		if a == LoginAccount || a == SwitchAccount {
 			status.Set("等待网页登录")
@@ -81,6 +92,9 @@ func accountRow(st *State, k platform.Kind) {
 			status.Set("正在退出")
 		}
 		st.Accounts.Run(k, a, func(ok bool, err error) {
+			if !alive || !st.accountsOpen.Peek() || id != seq {
+				return
+			}
 			busy.Set(false)
 			if err != nil {
 				if errors.Is(err, ErrLoginWindowOpen) {
@@ -102,16 +116,25 @@ func accountRow(st *State, k platform.Kind) {
 		scanDialog(st, k, service, attempt, func() { runDirect(LoginAccount) }, func() { runDirect(CheckAccount) })
 	}
 	run := func(a AccountAction) {
+		if !alive || !st.accountsOpen.Peek() {
+			return
+		}
 		if !inline || (a != LoginAccount && a != SwitchAccount) {
 			runDirect(a)
 			return
 		}
 		if a == LoginAccount {
+			seq++
 			attempt.Set(1)
 			return
 		}
+		seq++
+		id := seq
 		busy.Set(true)
 		st.Accounts.Run(k, LogoutAccount, func(_ bool, err error) {
+			if !alive || !st.accountsOpen.Peek() || id != seq {
+				return
+			}
 			busy.Set(false)
 			if err != nil {
 				status.Set("操作失败，请重试")
@@ -154,5 +177,12 @@ func accountRow(st *State, k platform.Kind) {
 		}
 		return "退出" + name + "？"
 	}, "将清除此平台在 Intercut 中的本地登录信息。", ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认", Destructive: true, OnClick: func() { run(action) }})
-	run(CheckAccount)
+	ui.Watch(st.accountsOpen.Get, func(open, _ bool) {
+		if !open {
+			seq++
+			busy.Set(false)
+			return
+		}
+		run(CheckAccount)
+	})
 }

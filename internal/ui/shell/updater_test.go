@@ -11,14 +11,18 @@ import (
 )
 
 type fakeUpdater struct {
-	enabled    bool
-	version    string
-	checkFn    func(func(UpdateSnapshot))
-	installFn  func(func(UpdateSnapshot))
-	relaunched bool
+	enabled      bool
+	enabledCalls int
+	version      string
+	checkFn      func(func(UpdateSnapshot))
+	installFn    func(func(UpdateSnapshot))
+	relaunched   bool
 }
 
-func (f *fakeUpdater) Enabled() bool          { return f.enabled }
+func (f *fakeUpdater) Enabled() bool {
+	f.enabledCalls++
+	return f.enabled
+}
 func (f *fakeUpdater) CurrentVersion() string { return f.version }
 func (f *fakeUpdater) Check(_ context.Context, onChange func(UpdateSnapshot)) {
 	if f.checkFn != nil {
@@ -163,6 +167,86 @@ func TestAboutVersionCapsuleUpdaterLifecycle(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	if st.versionOpen.Peek() || st.Page.Peek() != About {
 		t.Fatalf("Escape did not dismiss version dialog cleanly: open=%v page=%v", st.versionOpen.Peek(), st.Page.Peek())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+}
+
+func TestUpdaterDisabledDerivedStateAndReopen(t *testing.T) {
+	checks := 0
+	svc := &fakeUpdater{
+		enabled: false,
+		version: "0.1.0",
+		checkFn: func(func(UpdateSnapshot)) { checks++ },
+	}
+	st := NewState(theme.DefaultSettings(), config.Default())
+	st.Updater = svc
+	tt := ui.NewTester(func() { View(st) }, 1280, 800)
+	defer tt.Close()
+
+	openSection(tt, About)
+	assertDisabled := func() {
+		t.Helper()
+		click(t, tt, "版本信息")
+		tt.Advance(400 * time.Millisecond)
+		if !tt.HasText("当前版本未启用自动更新") || !tt.HasText("检查更新") {
+			t.Fatalf("disabled update copy/button missing: %q", tt.Texts())
+		}
+		if got := st.updateState.Peek().Status; got != UpdateIdle {
+			t.Fatalf("raw updateState mutated during build: got %v, want UpdateIdle", got)
+		}
+		_ = tt.Click("检查更新")
+		tt.Advance(100 * time.Millisecond)
+		if checks != 0 {
+			t.Fatalf("disabled check button triggered Check: checks=%d", checks)
+		}
+	}
+
+	assertDisabled()
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(300 * time.Millisecond)
+	if st.versionOpen.Peek() {
+		t.Fatal("version dialog did not close")
+	}
+
+	assertDisabled()
+
+	// Real snapshots take precedence over the derived disabled state.
+	st.updateState.Set(UpdateSnapshot{Status: UpdateDisabled, Detail: "构建未包含更新配置"})
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("构建未包含更新配置") {
+		t.Fatalf("disabled detail snapshot missing: %q", tt.Texts())
+	}
+
+	st.updateState.Set(UpdateSnapshot{Status: UpdateError, Detail: "404 Not Found"})
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("暂未找到已发布的更新") || !tt.HasText("重试") {
+		t.Fatalf("real error snapshot did not override derived disabled state: %q", tt.Texts())
+	}
+	click(t, tt, "重试")
+	tt.Advance(100 * time.Millisecond)
+	if checks != 1 {
+		t.Fatalf("retry from real error snapshot did not trigger Check: checks=%d", checks)
+	}
+
+	st.updateState.Set(UpdateSnapshot{Status: UpdateIdle})
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("当前版本未启用自动更新") {
+		t.Fatalf("idle snapshot did not derive disabled state: %q", tt.Texts())
+	}
+	if svc.enabledCalls != 2 {
+		t.Fatalf("Enabled() probed %d times across 2 mounts, want 2", svc.enabledCalls)
+	}
+
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if m := tt.DisposedMemos(); len(m) > 0 {
+		t.Fatalf("disposed memos: %v", m)
+	}
+	if ef := tt.StaticEffects(); len(ef) > 0 {
+		t.Fatalf("static effects: %v", ef)
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked reads: %v", u)

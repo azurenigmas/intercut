@@ -20,6 +20,21 @@ type interval struct {
 	End   int64 `json:"end"`
 }
 
+type highlightSentence struct {
+	Caster      string `json:"caster"`
+	StartSample int64  `json:"start_sample"`
+	EndSample   int64  `json:"end_sample"`
+}
+
+type highlightSummary struct {
+	CandidateCount int `json:"candidate_count"`
+	MergedCount    int `json:"merged_count"`
+	ReversalCount  int `json:"reversal_count"`
+	RevokedCount   int `json:"revoked_count"`
+	ExportedCount  int `json:"exported_count"`
+	DroppedCount   int `json:"dropped_count"`
+}
+
 type event struct {
 	Event   string `json:"event"`
 	Wall    int64  `json:"wall_ms"`
@@ -57,6 +72,101 @@ type event struct {
 		Bytes    int
 		Retained int64
 	} `json:"sources"`
+
+	// Committed cut and versioned highlight protocol fields. Older traces
+	// omit these and remain readable with their original audit semantics.
+	CutID          uint64             `json:"cut_id"`
+	OutputEpoch    uint64             `json:"output_epoch"`
+	DirectorReason string             `json:"director_reason"`
+	EvidenceTags   []string           `json:"evidence_tags"`
+	Bonus          float64            `json:"bonus"`
+	FadeSamples    int64              `json:"fade_samples"`
+	RunID          uint64             `json:"run_id"`
+	ID             uint64             `json:"id"`
+	Op             string             `json:"op"`
+	Revision       uint64             `json:"revision"`
+	Kind           string             `json:"kind"`
+	Score          float64            `json:"score"`
+	PeakSample     int64              `json:"peak_sample"`
+	CoreStart      int64              `json:"core_start_sample"`
+	CoreEnd        int64              `json:"core_end_sample"`
+	StartSample    int64              `json:"start_sample"`
+	EndSample      int64              `json:"end_sample"`
+	ContinuityID   uint64             `json:"continuity_id"`
+	Exportable     bool               `json:"exportable"`
+	Exported       bool               `json:"exported"`
+	Unavailable    string             `json:"unavailable_reason"`
+	Casters        []string           `json:"casters"`
+	Setup          *highlightSentence `json:"setup"`
+	Payoff         *highlightSentence `json:"payoff"`
+	SupersededBy   uint64             `json:"superseded_by"`
+	MergedInto     uint64             `json:"merged_into"`
+	TargetID       uint64             `json:"target_id"`
+	Candidates     int                `json:"candidates"`
+	CandidateCount int                `json:"candidate_count"`
+	Merged         int                `json:"merged"`
+	MergedCount    int                `json:"merged_count"`
+	MergedItems    int                `json:"merged_candidates"`
+	ReversalCount  int                `json:"reversal_count"`
+	RevokedCount   int                `json:"revoked_count"`
+	ExportedCount  int                `json:"exported_count"`
+	DroppedCount   int                `json:"dropped_count"`
+}
+
+type highlightState struct {
+	revision    uint64
+	lastOp      string
+	lastSig     string
+	revoked     bool
+	expired     bool
+	superseded  bool
+	exported    bool
+	reversalKey string
+	kind        string
+}
+
+// highlightEventSignature compares every meaningful field of one logical
+// revision. A repeated revision must be an identical duplicate; different
+// content at the same revision is a protocol conflict and is rejected.
+func highlightEventSignature(e event) string {
+	phrase := func(p *highlightSentence) string {
+		if p == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%s:%d:%d", p.Caster, p.StartSample, p.EndSample)
+	}
+	return fmt.Sprintf("%s|%s|%.9f|%d|%d|%d|%d|%d|%d|%d|%s|%s|%t|%t|%s|%s|%s|%d|%d|%d|%d",
+		e.Op, e.Kind, e.Score, e.OutputEpoch, e.ContinuityID, e.PeakSample, e.CoreStart, e.CoreEnd,
+		e.StartSample, e.EndSample, strings.Join(e.EvidenceTags, ","), strings.Join(e.Casters, ","),
+		e.Exportable, e.Exported, e.Unavailable, phrase(e.Setup), phrase(e.Payoff),
+		e.SupersededBy, e.MergedInto, e.TargetID, e.Heard)
+}
+
+func validHighlightPhrase(p *highlightSentence) bool {
+	return p != nil && p.Caster != "" && p.StartSample >= 0 && p.EndSample > p.StartSample
+}
+
+// validateReversalEvent checks phrase identity, ordering, ranges and the
+// heard upper bound for a create/update whose resulting kind is boomerang.
+func validateReversalEvent(e event) string {
+	if !validHighlightPhrase(e.Setup) || !validHighlightPhrase(e.Payoff) {
+		return "缺少断言或回应"
+	}
+	if e.Setup.EndSample > e.Payoff.StartSample {
+		return "断言与回应次序无效"
+	}
+	if e.Payoff.EndSample > e.Heard {
+		return "回应超出已听边界"
+	}
+	if e.CoreEnd > e.CoreStart && (e.Setup.StartSample < e.CoreStart || e.Payoff.EndSample > e.CoreEnd) {
+		return "语句超出核心范围"
+	}
+	if (e.StartSample != 0 || e.EndSample != 0) &&
+		(e.StartSample < 0 || e.EndSample <= e.StartSample ||
+			e.Setup.StartSample < e.StartSample || e.Payoff.EndSample > e.EndSample) {
+		return "语句超出片段范围"
+	}
+	return ""
 }
 
 type report struct {
@@ -95,6 +205,20 @@ type report struct {
 	ProgrammeLUFS   float64        `json:"programme_lufs"`
 	TruePeak        float64        `json:"true_peak_dbtp"`
 	Failures        []string       `json:"failures"`
+
+	CutReasons               map[string]int    `json:"cut_reasons"`
+	HeardCutReasons          map[string]int    `json:"heard_cut_reasons"`
+	HeardCutReasonsAvailable bool              `json:"heard_cut_reasons_available"`
+	HighlightProtocol        int               `json:"highlight_protocol_version"`
+	HighlightsDetected       int               `json:"highlights_detected"`
+	HighlightsDeduplicated   int               `json:"highlights_deduplicated"`
+	HighlightsMerged         int               `json:"highlights_merged"`
+	HighlightsRevoked        int               `json:"highlights_revoked"`
+	HighlightsExported       int               `json:"highlights_exported"`
+	HighlightsExpired        int               `json:"highlights_expired"`
+	HighlightsFinal          int               `json:"highlights_final"`
+	BoomerangCandidates      int               `json:"boomerang_candidates"`
+	HighlightSummary         *highlightSummary `json:"highlight_summary,omitempty"`
 }
 
 // Record direct startup and transport restarts for diagnosis. Only a
@@ -148,11 +272,23 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 		return report{}, err
 	}
 	defer file.Close()
-	r := report{SilentClock: silent, Failures: []string{}, ASRContinued: make(map[string]int), DelayWait: make(map[int]int64)}
+	r := report{SilentClock: silent, Failures: []string{}, ASRContinued: make(map[string]int), DelayWait: make(map[int]int64),
+		CutReasons: make(map[string]int), HeardCutReasons: make(map[string]int)}
+	failSet := make(map[string]bool)
+	fail := func(message string) {
+		if !failSet[message] {
+			failSet[message] = true
+			r.Failures = append(r.Failures, message)
+		}
+	}
 	var cuts []event
 	type lane struct {
 		id      string
 		version uint64
+	}
+	type cutKey struct {
+		run uint64
+		id  uint64
 	}
 	spans := make(map[lane][]interval)
 	var late, device []float64
@@ -161,6 +297,17 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 	var initialSource string
 	requests := make(map[int]int64)
 	longEnds := make(map[string]int64)
+	protocolSeen, heardSeen, summarySeen, highlightSeen, newCutFields := false, false, false, false, false
+	var protocolVersion uint64
+	var runID uint64
+	var reportedSummary *highlightSummary
+	highlights := make(map[string]*highlightState)
+	reversalKeys := make(map[string]bool)
+	cutReasonByID := make(map[cutKey]string)
+	cutAudioByID := make(map[cutKey]int64)
+	heardCuts := make(map[cutKey]bool)
+	explicitMerged, explicitCandidates := 0, 0
+	mergedExplicit, candidatesExplicit := false, false
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 8192), 1<<20)
 	for scanner.Scan() {
@@ -169,6 +316,10 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 			return r, err
 		}
 		r.RunMS = max(r.RunMS, e.Wall)
+		eventRun := e.RunID
+		if eventRun == 0 {
+			eventRun = runID
+		}
 		switch e.Event {
 		case "initial_fixture":
 			initialSource = e.Source
@@ -229,8 +380,43 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 			if e.Scene > e.Audio && e.Reason == "mpc" {
 				r.JCuts++
 			}
+			reason := e.DirectorReason
+			if reason == "" {
+				reason = e.Reason
+			}
+			if reason == "" {
+				reason = "unknown"
+			}
+			r.CutReasons[reason]++
+			if e.CutID != 0 || e.DirectorReason != "" || e.OutputEpoch != 0 || len(e.EvidenceTags) > 0 || e.Bonus != 0 {
+				newCutFields = true
+			}
+			if e.CutID != 0 {
+				key := cutKey{eventRun, e.CutID}
+				cutReasonByID[key] = reason
+				cutAudioByID[key] = max(cutAudioByID[key], e.Audio)
+			}
 			if e.Reason != "start" && e.Reason != "media-gap" {
 				cuts = append(cuts, e)
+			}
+		case "cut_heard":
+			heardSeen = true
+			if e.CutID == 0 {
+				fail("cut_heard 缺少 cut_id")
+				continue
+			}
+			key := cutKey{eventRun, e.CutID}
+			reason, ok := cutReasonByID[key]
+			if !ok {
+				fail(fmt.Sprintf("cut_heard 引用未知 cut_id %d", e.CutID))
+				continue
+			}
+			if !heardCuts[key] {
+				heardCuts[key] = true
+				r.HeardCutReasons[reason]++
+				if audio := cutAudioByID[key]; audio > 0 && e.Heard > 0 && e.Heard < audio {
+					fail(fmt.Sprintf("cut_heard %d 早于音频中心", e.CutID))
+				}
 			}
 		case "present":
 			if r.Frames == 0 {
@@ -259,10 +445,193 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 			}
 			key := lane{e.Source, e.Version}
 			spans[key] = append(spans[key], e.Span)
+		case "highlight_protocol":
+			protocolSeen = true
+			protocolVersion = e.Version
+			if e.RunID != 0 {
+				runID = e.RunID
+			}
+		case "highlight":
+			highlightSeen = true
+			if e.ID == 0 {
+				fail("高能事件缺少 id")
+				continue
+			}
+			switch e.Op {
+			case "create", "update", "superseded", "revoke", "exported", "expire":
+			default:
+				fail(fmt.Sprintf("未知高能操作 %q", e.Op))
+				continue
+			}
+			key := fmt.Sprintf("%d/%d", eventRun, e.ID)
+			sig := highlightEventSignature(e)
+			st := highlights[key]
+			if st == nil {
+				if e.Op != "create" {
+					fail(fmt.Sprintf("高能事件引用未知 id %d", e.ID))
+					continue
+				}
+				st = &highlightState{revision: e.Revision, lastOp: e.Op, lastSig: sig, kind: e.Kind}
+				highlights[key] = st
+			} else {
+				if e.Revision < st.revision {
+					continue
+				}
+				if e.Revision == st.revision {
+					if e.Op == st.lastOp && sig == st.lastSig {
+						continue
+					}
+					fail(fmt.Sprintf("高能 %d 修订 %d 冲突", e.ID, e.Revision))
+					continue
+				}
+				st.revision = e.Revision
+				st.lastOp = e.Op
+				st.lastSig = sig
+			}
+			switch e.Op {
+			case "create", "update":
+				kind := e.Kind
+				if kind == "" {
+					kind = st.kind
+				}
+				if e.Kind != "" && e.Kind != "climax" && e.Kind != "boomerang" {
+					fail(fmt.Sprintf("未知高能类型 %q", e.Kind))
+					break
+				}
+				if e.CoreEnd <= e.CoreStart || e.CoreStart < 0 {
+					fail(fmt.Sprintf("高能 %d 核心范围无效", e.ID))
+				}
+				if e.CoreEnd > e.Heard {
+					fail(fmt.Sprintf("高能 %d 核心超出已听边界", e.ID))
+				}
+				if (e.StartSample != 0 || e.EndSample != 0) && (e.StartSample > e.CoreStart || e.EndSample < e.CoreEnd || e.StartSample < 0) {
+					fail(fmt.Sprintf("高能 %d 片段范围未包含核心", e.ID))
+				}
+				if kind != "" {
+					st.kind = kind
+				}
+				if kind == "boomerang" {
+					if reason := validateReversalEvent(e); reason != "" {
+						fail(fmt.Sprintf("反转 %d %s", e.ID, reason))
+					} else {
+						revKey := fmt.Sprintf("%d/%s:%d-%d/%s:%d-%d", eventRun, e.Setup.Caster, e.Setup.StartSample, e.Setup.EndSample,
+							e.Payoff.Caster, e.Payoff.StartSample, e.Payoff.EndSample)
+						st.reversalKey = revKey
+						reversalKeys[revKey] = true
+					}
+				}
+				if e.Op == "create" {
+					if cand := max(e.Candidates, e.CandidateCount); cand > 0 {
+						candidatesExplicit = true
+						explicitCandidates += cand
+					}
+				}
+				if merged := max(e.Merged, max(e.MergedCount, e.MergedItems)); merged > 0 {
+					mergedExplicit = true
+					explicitMerged += merged
+				}
+			case "superseded":
+				target := e.SupersededBy
+				if target == 0 {
+					target = e.MergedInto
+				}
+				if target == 0 {
+					target = e.TargetID
+				}
+				if target == 0 {
+					fail(fmt.Sprintf("高能合并 %d 缺少 superseded 目标", e.ID))
+				} else if target == e.ID {
+					fail(fmt.Sprintf("高能合并 %d 指向自身", e.ID))
+				} else if ts := highlights[fmt.Sprintf("%d/%d", eventRun, target)]; ts == nil {
+					fail(fmt.Sprintf("高能合并引用未知目标 %d", target))
+				} else if ts.revoked || ts.expired || ts.superseded {
+					fail(fmt.Sprintf("高能合并目标 %d 已失效", target))
+				}
+				st.superseded = true
+			case "revoke":
+				st.revoked = true
+			case "exported":
+				st.exported = true
+			case "expire":
+				st.expired = true
+			}
+		case "highlight_summary":
+			summarySeen = true
+			reportedSummary = &highlightSummary{CandidateCount: e.CandidateCount, MergedCount: e.MergedCount,
+				ReversalCount: e.ReversalCount, RevokedCount: e.RevokedCount, ExportedCount: e.ExportedCount,
+				DroppedCount: e.DroppedCount}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return r, err
+	}
+	if protocolSeen && protocolVersion != 1 {
+		fail(fmt.Sprintf("不支持的高能协议版本 %d", protocolVersion))
+	}
+	if (highlightSeen || summarySeen || heardSeen || newCutFields) && !protocolSeen {
+		fail("缺少 highlight_protocol")
+	}
+	if protocolSeen && !summarySeen {
+		fail("缺少 highlight_summary")
+	}
+	detected, revoked, exported, expired, merged := len(highlights), 0, 0, 0, 0
+	final := 0
+	for _, st := range highlights {
+		if st.revoked {
+			revoked++
+		}
+		if st.exported {
+			exported++
+		}
+		if st.expired {
+			expired++
+		}
+		if st.superseded {
+			merged++
+		}
+		if !st.revoked && !st.expired && !st.superseded {
+			final++
+		}
+	}
+	r.HighlightProtocol = int(protocolVersion)
+	r.HeardCutReasonsAvailable = protocolSeen || heardSeen
+	r.HighlightsDetected = detected
+	r.HighlightsMerged = merged
+	r.HighlightsRevoked = revoked
+	r.HighlightsExported = exported
+	r.HighlightsExpired = expired
+	r.HighlightsFinal = final
+	r.BoomerangCandidates = len(reversalKeys)
+	if reportedSummary != nil {
+		r.HighlightSummary = reportedSummary
+		if reportedSummary.DroppedCount > 0 {
+			fail(fmt.Sprintf("高能日志丢失 %d 条", reportedSummary.DroppedCount))
+		}
+		if reportedSummary.RevokedCount != revoked {
+			fail(fmt.Sprintf("高能撤销计数不一致：摘要 %d，事件 %d", reportedSummary.RevokedCount, revoked))
+		}
+		if reportedSummary.ExportedCount != exported {
+			fail(fmt.Sprintf("高能导出计数不一致：摘要 %d，事件 %d", reportedSummary.ExportedCount, exported))
+		}
+		if mergedExplicit && reportedSummary.MergedCount != explicitMerged {
+			fail(fmt.Sprintf("高能去重计数不一致：摘要 %d，事件 %d", reportedSummary.MergedCount, explicitMerged))
+		}
+		if candidatesExplicit && reportedSummary.CandidateCount != explicitCandidates {
+			fail(fmt.Sprintf("高能候选计数不一致：摘要 %d，事件 %d", reportedSummary.CandidateCount, explicitCandidates))
+		}
+		if reportedSummary.CandidateCount < detected {
+			fail(fmt.Sprintf("高能候选与簇计数不一致：候选 %d，已确认簇 %d", reportedSummary.CandidateCount, detected))
+		} else if reportedSummary.MergedCount != reportedSummary.CandidateCount-detected {
+			fail(fmt.Sprintf("高能候选与簇计数不一致：候选 %d，已确认簇 %d，合并 %d",
+				reportedSummary.CandidateCount, detected, reportedSummary.MergedCount))
+		}
+		r.HighlightsDeduplicated = reportedSummary.MergedCount
+		if mergedExplicit {
+			r.HighlightsDeduplicated = explicitMerged
+		}
+		// Reversal identity is content-based and cannot be rebuilt from the
+		// redacted output positions when one pair is replayed at two epochs.
+		r.BoomerangCandidates = reportedSummary.ReversalCount
 	}
 	for _, cut := range cuts {
 		left, right := spans[lane{cut.From, cut.FromVersion}], spans[lane{cut.Source, cut.ToVersion}]
@@ -273,8 +642,9 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 		if cut.FromNative != 0 || cut.ToNative != 0 {
 			before, after = cut.FromNative, cut.ToNative
 		}
-		midIn, tailIn := overlap(right, after)
-		midOut, tailOut := overlap(left, before)
+		halfFade := fadeHalfWidth(cut.FadeSamples)
+		midIn, tailIn := overlap(right, after, halfFade)
+		midOut, tailOut := overlap(left, before, halfFade)
 		if midIn {
 			r.MidCutIns++
 		}
@@ -297,11 +667,11 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 		r.ProgrammeLUFS = media.MeasureIntegratedLUFS(pcm, media.LiveRate)
 		r.TruePeak = media.MeasureTruePeakDBTP(pcm)
 	} else {
-		r.Failures = append(r.Failures, "缺少有效节目 PCM")
+		fail("缺少有效节目 PCM")
 	}
 	check := func(ok bool, message string) {
 		if !ok {
-			r.Failures = append(r.Failures, message)
+			fail(message)
 		}
 	}
 	if noOfficial {
@@ -331,8 +701,17 @@ func inspect(path string, noOfficial, silent bool) (report, error) {
 	return r, nil
 }
 
-func overlap(spans []interval, at int64) (bool, bool) {
-	const halfFade = 240
+// fadeHalfWidth converts the 48 kHz programme fade length to native 16 kHz
+// samples: ceil(fade_samples/6). Older traces omit the field and keep 240
+// native samples (15 ms at 16 kHz, equal to 720 programme samples).
+func fadeHalfWidth(fadeSamples int64) int64 {
+	if fadeSamples > 0 {
+		return (fadeSamples + 5) / 6
+	}
+	return 240
+}
+
+func overlap(spans []interval, at, halfFade int64) (bool, bool) {
 	var mid, fade bool
 	for _, s := range spans {
 		mid = mid || s.Start < at && s.End > at

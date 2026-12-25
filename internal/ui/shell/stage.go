@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"image"
 	"math"
 	"strconv"
 
@@ -20,8 +21,8 @@ func (st *State) fullscreen(on bool) {
 		if st.Page.Peek() != Stage || ui.Untrack(st.phase) != phaseLive {
 			return
 		}
-		st.DelayOpen.Set(false)
-		st.QualityOpen.Set(false)
+		st.setPopover(PopoverNone)
+		st.releaseTempFocus()
 	}
 	if st.SetFullScreen != nil {
 		st.SetFullScreen(on)
@@ -108,37 +109,231 @@ func stageLayout(ctx context.Context, st *State, viewport func() ui.Size, nav na
 	})
 }
 
+// backdropBitmapSide is the longest side in pixels of the Oklab backdrop
+// painted by MyGo's CPU renderer and stretched over the window when no GPU is
+// drawing. The smooth radial gradient keeps the same proportions and colors
+// while avoiding per-pixel Oklab conversion across the whole window.
+const backdropBitmapSide = 160
+
+func backdropBitmapSize(r ui.Rect) (int, int) {
+	if r.W <= 0 || r.H <= 0 {
+		return backdropBitmapSide, backdropBitmapSide
+	}
+	if r.W >= r.H {
+		return backdropBitmapSide, max(1, int(math.Round(float64(backdropBitmapSide)*float64(r.H)/float64(r.W))))
+	}
+	return max(1, int(math.Round(float64(backdropBitmapSide)*float64(r.W)/float64(r.H)))), backdropBitmapSide
+}
+
+// backdropLUTSize is the number of evenly spaced radial stops sampled through
+// MyGo's style.Color.MixOklab before filling the small CPU backdrop bitmap.
+const backdropLUTSize = 65
+
+func premulRGBA(c s.Color) [4]uint8 {
+	if c.A == 255 {
+		return [4]uint8{c.R, c.G, c.B, 255}
+	}
+	if c.A == 0 {
+		return [4]uint8{}
+	}
+	a := uint32(c.A)
+	return [4]uint8{
+		uint8((uint32(c.R)*a + 127) / 255),
+		uint8((uint32(c.G)*a + 127) / 255),
+		uint8((uint32(c.B)*a + 127) / 255),
+		c.A,
+	}
+}
+
+func fillRadialOklab(dst *image.RGBA, center, edge s.Color) {
+	b := dst.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	var lut [backdropLUTSize][4]uint8
+	lut[0] = premulRGBA(center)
+	lut[backdropLUTSize-1] = premulRGBA(edge)
+	const invSteps = 1.0 / float32(backdropLUTSize-1)
+	for i := 1; i < backdropLUTSize-1; i++ {
+		lut[i] = premulRGBA(center.MixOklab(edge, float32(i)*invSteps))
+	}
+
+	// Match MyGo's ui/gradient.go farthest-corner radius (0.5px floor) and
+	// internal/raster/raster.go pixel-center sampling (x+0.5, y+0.5).
+	cx, cy := float32(w)*0.5, float32(h)*0.5
+	radius := max(float32(math.Sqrt(float64(cx*cx+cy*cy))), 0.5)
+	maxIdx := float32(backdropLUTSize - 1)
+	scale := maxIdx / radius
+	pix := dst.Pix
+	stride := dst.Stride
+	halfW := (w + 1) / 2
+	halfH := (h + 1) / 2
+
+	for y := 0; y < halfH; y++ {
+		dy := (float32(y) + 0.5) - cy
+		dy2 := dy * dy
+		topRow := pix[y*stride:]
+		botRow := pix[(h-1-y)*stride:]
+		for x := 0; x < halfW; x++ {
+			dx := (float32(x) + 0.5) - cx
+			ft := float32(math.Sqrt(float64(dx*dx+dy2))) * scale
+			var px [4]uint8
+			if ft <= 0 {
+				px = lut[0]
+			} else if ft >= maxIdx {
+				px = lut[backdropLUTSize-1]
+			} else {
+				i := int(ft)
+				f := uint32((ft-float32(i))*256 + 0.5)
+				inv := 256 - f
+				a, c := lut[i], lut[i+1]
+				px = [4]uint8{
+					uint8((uint32(a[0])*inv + uint32(c[0])*f + 128) >> 8),
+					uint8((uint32(a[1])*inv + uint32(c[1])*f + 128) >> 8),
+					uint8((uint32(a[2])*inv + uint32(c[2])*f + 128) >> 8),
+					uint8((uint32(a[3])*inv + uint32(c[3])*f + 128) >> 8),
+				}
+			}
+			lx := x * 4
+			rx := (w - 1 - x) * 4
+			topRow[lx], topRow[lx+1], topRow[lx+2], topRow[lx+3] = px[0], px[1], px[2], px[3]
+			topRow[rx], topRow[rx+1], topRow[rx+2], topRow[rx+3] = px[0], px[1], px[2], px[3]
+			botRow[lx], botRow[lx+1], botRow[lx+2], botRow[lx+3] = px[0], px[1], px[2], px[3]
+			botRow[rx], botRow[rx+1], botRow[rx+2], botRow[rx+3] = px[0], px[1], px[2], px[3]
+		}
+	}
+}
+
 // Home, standby and onboarding share the exact same full-window radial backdrop
 // so switching pages or opening the dock never produces brightness shifts or seams.
 func sceneBackdrop(st *State, dragTint bool) {
-	bg := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
-		if st.hasWindow && !st.gpuReady && p.Accelerated() {
-			st.gpuReady = true
-		}
-		pal := st.Theme.Palette.Peek()
-		center := pal.Surface.Stage
-		if dragTint && st.dragOver.Peek() {
-			center = center.Mix(pal.Accent.Foreground, 0.14)
-		}
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: center, At: 0},
-				{Color: pal.Surface.VideoWell, At: 1},
-			},
-		}, 0)
-	})
-	ui.Effect(func() {
-		st.Theme.Palette.Get()
+	type backdropColors struct {
+		center, edge s.Color
+	}
+	type backdropTarget struct {
+		center, edge, accent s.Color
+	}
+	type backdropKey struct {
+		w, h         int
+		center, edge s.Color
+	}
+
+	anim := motion.GlideColor(motion.Theme)
+	pal0 := ui.Untrack(st.Theme.Palette.Get)
+	centerCol := ui.NewAnimatedColor(pal0.Surface.Stage, anim)
+	edgeCol := ui.NewAnimatedColor(pal0.Surface.VignetteEdge, anim)
+	var accentCol *ui.AnimatedColor
+	if dragTint {
+		accentCol = ui.NewAnimatedColor(pal0.Accent.Foreground, anim)
+	}
+
+	var (
+		targetReady  bool
+		repaintReady bool
+		cached       backdropKey
+		bitmap       *ui.Bitmap
+		bufs         [2]*image.RGBA
+		nextBuf      int
+	)
+	ui.Watch(func() backdropTarget {
+		pal := st.Theme.Palette.Get()
+		t := backdropTarget{center: pal.Surface.Stage, edge: pal.Surface.VignetteEdge}
 		if dragTint {
-			st.dragOver.Get()
+			t.accent = pal.Accent.Foreground
+		}
+		return t
+	}, func(next, prev backdropTarget) {
+		if !targetReady {
+			targetReady = true
+			return
+		}
+		if next.center != prev.center {
+			centerCol.Animate(next.center, anim)
+		}
+		if next.edge != prev.edge {
+			edgeCol.Animate(next.edge, anim)
+		}
+		if dragTint && next.accent != prev.accent {
+			if st.dragOver.Peek() {
+				accentCol.Animate(next.accent, anim)
+			} else {
+				accentCol.Jump(next.accent)
+			}
+		}
+	})
+
+	bg := ui.Box().PassThrough(true).Style(fullArea).Draw(func(p *ui.Painter, r ui.Rect) {
+		accelerated := p.Accelerated()
+		if st.hasWindow && !st.gpuReady && accelerated {
+			st.gpuReady = true
+			if st.OnGPUReady != nil {
+				st.OnGPUReady(p.Preferences())
+			}
+		}
+		center := centerCol.Peek()
+		if dragTint && st.dragOver.Peek() {
+			center = center.Mix(accentCol.Peek(), 0.14)
+		}
+		edge := edgeCol.Peek()
+		if accelerated {
+			p.FillRadialGradient(r, ui.RadialGradient{
+				Oklab: true,
+				Stops: []ui.GradientStop{
+					{Color: center, At: 0},
+					{Color: edge, At: 1},
+				},
+			}, 0)
+			return
+		}
+		if center == edge {
+			p.Fill(r, center, 0)
+			return
+		}
+		// The CPU rasterizer mixes Oklab per pixel across the whole window.
+		// Sample a small 1D Oklab LUT via MyGo's style.Color.MixOklab into a
+		// compact reusable bitmap and stretch it smoothly.
+		w, h := backdropBitmapSize(r)
+		key := backdropKey{w: w, h: h, center: center, edge: edge}
+		if bitmap == nil || key != cached {
+			buf := bufs[nextBuf]
+			if buf == nil || buf.Bounds().Dx() != w || buf.Bounds().Dy() != h {
+				buf = image.NewRGBA(image.Rect(0, 0, w, h))
+				bufs[nextBuf] = buf
+			}
+			fillRadialOklab(buf, center, edge)
+			if bitmap == nil {
+				bitmap = ui.NewBitmap(buf)
+			} else {
+				bitmap.Update(buf)
+			}
+			nextBuf = 1 - nextBuf
+			cached = key
+		}
+		p.Image(bitmap, r, ui.FillBox)
+	})
+	ui.Watch(func() backdropColors {
+		center := centerCol.Get()
+		if dragTint && st.dragOver.Get() {
+			center = center.Mix(accentCol.Get(), 0.14)
+		}
+		return backdropColors{center: center, edge: edgeCol.Get()}
+	}, func(_, _ backdropColors) {
+		if !repaintReady {
+			repaintReady = true
+			return
 		}
 		bg.Repaint()
+	})
+	ui.OnCleanup(func() {
+		bitmap = nil
+		bufs = [2]*image.RGBA{}
 	})
 }
 
 func stageView(st *State, ready func() bool) {
 	c := ui.Current()
+	stageSteering(st)
 	ui.Shortcut(0, ui.KeySpace, func() {
 		if st.stageShortcutAllowed(c) && !st.FullScreen.Peek() && !st.InspectorOpen.Peek() && ui.Untrack(st.phase) == phaseLive {
 			st.PreviewLive.Update(func(on bool) bool { return !on })
@@ -154,9 +349,14 @@ func stageView(st *State, ready func() bool) {
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(104),
 				ui.Animate(motion.Fade), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 				s.Dynamic(func() s.Attr {
+					pal := st.Theme.Palette.Get()
+					scrim := pal.Surface.VideoWell.Alpha(0.58)
+					if !pal.Dark {
+						scrim = pal.Surface.VideoWell.Alpha(0.36)
+					}
 					return ui.GradientFill(ui.LinearGradient{
 						From:  s.Transparent,
-						To:    st.Theme.Palette.Get().Surface.VideoWell.Alpha(0.58),
+						To:    scrim,
 						Angle: 180,
 					})
 				}),
@@ -225,6 +425,17 @@ func stageView(st *State, ready func() bool) {
 					})
 				})
 				topBar.Pane(pill)
+			})
+			ui.Show(func() bool { return st.SteerHint.Get() != "" }, func() {
+				topBar.Pane(components.StagePill(st.StageTheme, "切换提示", "", nil, func() {
+					components.Label(st.StageTheme, st.SteerHint.Get, theme.TextSmall, false).Style(s.SingleLine(true))
+				}))
+			})
+			ui.Show(func() bool { return st.TempFocus.Get() != "" }, func() {
+				topBar.Pane(components.StagePill(st.StageTheme, "临时聚焦", "", nil, func() {
+					ui.Text(func() string { return "聚焦 · " + sourceName(st, st.TempFocus.Get()) }).
+						Style(s.SingleLine(true), s.FontWeight(s.Medium))
+				}))
 			})
 		})
 
@@ -497,7 +708,7 @@ func playbackDock(st *State) {
 
 	ui.Column().PassThrough(true).Style(s.Position(s.Absolute), s.Bottom(theme.DefaultLayout.DockOffset), s.Left(theme.Space08), s.Right(theme.Space08), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
 		ui.Show(func() bool { return st.diagnostics.Get() && st.phase() == phaseLive && !compact() }, func() { programTrack(st) })
-		var delayBtn, qualityBtn ui.Element
+		var delayBtn, qualityBtn, replayBtn ui.Element
 		button := func(opts components.IconButtonOptions) ui.Element {
 			return components.IconButton(store, opts).Style(s.Dynamic(func() s.Attr {
 				h := store.Controls.Get().Height
@@ -552,11 +763,7 @@ func playbackDock(st *State) {
 				if ui.Untrack(locked) {
 					return
 				}
-				next := !st.DelayOpen.Peek()
-				if next {
-					st.QualityOpen.Set(false)
-				}
-				st.DelayOpen.Set(next)
+				st.togglePopover(PopoverDelay)
 			}
 			delayBtn = components.Button(store, components.ButtonOptions{Label: "播放延迟", Disabled: locked, Icon: icons.Clock, Kind: components.SubtleButton, Selected: st.DelayOpen.Get, Text: seconds, OnClick: toggleDelay}).Tooltip(func() string {
 				if st.nonMatchOnly() {
@@ -589,17 +796,19 @@ func playbackDock(st *State) {
 				Label:    "清晰度",
 				Selected: func() bool { return st.QualityOpen.Get() || qualityManual() },
 				IconFunc: func() *ui.SVG { return qualityIconFor(st.Workspace.Get().Settings.Quality) },
-				OnClick: func() {
-					next := !st.QualityOpen.Peek()
-					if next {
-						st.DelayOpen.Set(false)
-					}
-					st.QualityOpen.Set(next)
-				},
+				OnClick:  func() { st.togglePopover(PopoverQuality) },
 			}).Tooltip(func() string {
 				return "清晰度 · " + qualityTierName(st.Workspace.Get().Settings.Quality)
 			})
 		}, func() {
+			replayBtn = button(components.IconButtonOptions{
+				Label:    "高能与回看",
+				Tooltip:  "高能与回看 · F9",
+				Icon:     icons.Scissors,
+				Disabled: func() bool { return disabled() || st.exportBusy.Get() != "" },
+				Selected: func() bool { return st.ReplayOpen.Get() },
+				OnClick:  func() { st.togglePopover(PopoverReplay) },
+			})
 			button(components.IconButtonOptions{Label: "画中画", Tooltip: "画中画", Icon: icons.PictureInPicture, Disabled: disabled, Selected: func() bool { return !disabled() && st.VisualMode.Get() == 1 }, OnClick: func() { st.VisualMode.Set(1 - st.VisualMode.Peek()); st.sfxTick() }})
 			ui.Show(func() bool {
 				return st.diagnostics.Get() && !compact() && !disabled() && st.PreviewLive.Get() && st.Monitor.Get().MeterReady
@@ -613,49 +822,35 @@ func playbackDock(st *State) {
 		})
 
 		// Playback Delay Popover
+		delayWidth := func() float32 {
+			if compact() {
+				return theme.DefaultLayout.StagePopoverCompact
+			}
+			return theme.DefaultLayout.StagePopoverWide
+		}
 		ui.PopoverBase(delayBtn, st.DelayOpen, func(panel ui.Element) {
-			components.GlassPanel(panel, store, .25).Style(
-				s.Direction(s.Vertical),
-				s.Padding(theme.Space12, theme.Space16),
-				s.Gap(theme.Space08),
-				ui.Animate(motion.Popover),
-				s.Enter(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.96)),
-				s.Exit(s.Opacity(0), s.Y(theme.Space04), s.Scale(0.97)),
-				s.Dynamic(func() s.Attr {
-					w := float32(360)
-					if compact() {
-						w = 224
-					}
-					return s.Of(s.Width(w), s.Radius(store.Controls.Get().PanelRadius))
-				}),
-			)
+			components.StagePopoverPanel(panel, store, delayWidth)
 			ui.Show(compact, func() {
 				components.Label(store, "播放延迟", theme.TextLabel, false).Style(s.FontWeight(s.Medium))
 				for i, n := range DelayOptions {
-					components.Button(store, components.ButtonOptions{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i], Selected: func() bool { return st.DelayIndex.Get() == i }, OnClick: func() { st.DelayIndex.Set(i); st.DelayOpen.Set(false); st.sfxTick() }}).Style(s.Width(s.Fill))
+					components.Button(store, components.ButtonOptions{Label: fmt.Sprintf("%s %d 秒", delayNames[i], n), Tooltip: delayNotes[i], Selected: func() bool { return st.DelayIndex.Get() == i }, OnClick: func() { st.DelayIndex.Set(i); st.setPopover(PopoverNone); st.sfxTick() }}).Style(s.Width(s.Fill))
 				}
 			}, func() { stageDelaySelector(st, store) })
 		}, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10, EdgeMargin: 12})
 
 		// Stream Quality Popover (Global + optional per-caster overrides)
+		qualityWidth := func() float32 {
+			if compact() {
+				return theme.DefaultLayout.StagePopoverCompact
+			}
+			return theme.DefaultLayout.StagePopoverNarrow
+		}
 		ui.PopoverBase(qualityBtn, st.QualityOpen, func(panel ui.Element) {
-			components.GlassPanel(panel, store, .25).Style(
-				s.Direction(s.Vertical),
-				s.Padding(theme.Space12, theme.Space16),
-				s.Gap(theme.Space10),
-				ui.Animate(motion.Popover),
-				s.Enter(s.Opacity(0), s.Y(theme.Space06), s.Scale(0.96)),
-				s.Exit(s.Opacity(0), s.Y(theme.Space04), s.Scale(0.97)),
-				s.Dynamic(func() s.Attr {
-					w := float32(304)
-					if compact() {
-						w = 224
-					}
-					return s.Of(s.Width(w), s.Radius(store.Controls.Get().PanelRadius))
-				}),
-			)
+			components.StagePopoverPanel(panel, store, qualityWidth)
 			qualityPopoverContent(st, store)
 		}, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10, EdgeMargin: 12})
+
+		replayPopover(st, store, replayBtn, compact)
 	})
 }
 

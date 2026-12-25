@@ -36,6 +36,7 @@ type libraryView struct {
 	query  [2]*ui.Signal[string]
 	filter [2]*ui.Signal[int]
 	online [2]*ui.Signal[bool]
+	roster map[string]Preset
 
 	flights      *ui.Signal[map[string]string]
 	cancelFlight func()
@@ -59,6 +60,7 @@ func preferences(ctx context.Context, st *State) {
 	}
 	v.system = st.systemRooms()
 	v.presets = roomIndex(v.system)
+	v.roster = rosterLookup(st.Roster)
 	v.personal = ui.NewMemoFunc(func() []config.Caster { return favorites(st.Workspace.Get()) }, slices.Equal[[]config.Caster])
 	v.starred = ui.NewMemoFunc(func() map[string]config.Caster { return roomIndex(v.personal.Get()) }, nil)
 	initial := 0
@@ -129,6 +131,31 @@ func preferences(ctx context.Context, st *State) {
 	})
 }
 
+var libraryPlatforms = [...]platform.Kind{"", platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili}
+
+var libraryPlatformItems = func() []components.SegmentItem {
+	items := make([]components.SegmentItem, 0, len(libraryPlatforms))
+	items = append(items, components.SegmentItem{Label: "全部"})
+	for _, k := range libraryPlatforms[1:] {
+		name := platformName(k)
+		items = append(items, components.SegmentItem{Label: name, Tooltip: name, Icon: platformIcon(k), IconOnly: true})
+	}
+	return items
+}()
+
+func rosterLookup(roster []Preset) map[string]Preset {
+	if len(roster) == 0 {
+		return nil
+	}
+	index := make(map[string]Preset, len(roster))
+	for _, e := range roster {
+		if _, ok := index[e.key]; !ok {
+			index[e.key] = e
+		}
+	}
+	return index
+}
+
 func roomIndex(rooms []config.Caster) map[string]config.Caster {
 	byKey := make(map[string]config.Caster, len(rooms))
 	for _, room := range rooms {
@@ -137,13 +164,14 @@ func roomIndex(rooms []config.Caster) map[string]config.Caster {
 	return byKey
 }
 func (v *libraryView) rooms() []config.Caster {
-	if v.tab.Get() == 1 {
+	switch v.tab.Get() {
+	case 0:
+		return v.personal.Get()
+	case 1:
 		return v.system
-	}
-	if v.tab.Get() >= 2 {
+	default:
 		return nil
 	}
-	return v.personal.Get()
 }
 
 func action(err error) bool {
@@ -177,14 +205,9 @@ func (v *libraryView) library(ctx context.Context) {
 	if v.tab.Peek() == 0 {
 		directLinkBar(ctx, st, nil)
 	}
-	platforms := []platform.Kind{"", platform.Huya, platform.Douyu, platform.Douyin, platform.Bilibili}
-	items := []components.SegmentItem{{Label: "全部"}}
-	for _, k := range platforms[1:] {
-		items = append(items, components.SegmentItem{Label: platformName(k), Tooltip: platformName(k), Icon: platformIcon(k), IconOnly: true})
-	}
 	lineScaled(st, func() {
 		components.SearchField(st.Theme, query, "搜索主播或房间号")
-		components.CompactSegmented(st.Theme, filter, "平台", items, st.sfxTick)
+		components.CompactSegmented(st.Theme, filter, "平台", libraryPlatformItems, st.sfxTick)
 	})
 	ui.Show(func() bool {
 		return len(v.selected.Get()) == 0 && len(st.Workspace.Get().Groups) == 0 && len(v.rooms()) > 0
@@ -192,14 +215,23 @@ func (v *libraryView) library(ctx context.Context) {
 		components.Label(st.Theme, "勾选左侧方框选择主播，即可新建主播组", theme.TextCaption, true)
 	})
 	keys := ui.NewMemoFunc(func() []string {
-		var keys []string
+		rooms := v.rooms()
 		q := strings.ToLower(strings.TrimSpace(query.Get()))
-		for _, e := range v.rooms() {
-			k := casterKey(e)
-			if filter.Get() != 0 && e.Platform != platforms[filter.Get()] || online.Get() && v.status(e) != platform.Online || !strings.Contains(strings.ToLower(e.Name+" "+e.RoomID), q) {
+		var keys []string
+		var f int
+		var on bool
+		if len(rooms) > 0 {
+			keys = make([]string, 0, len(rooms))
+			f, on = filter.Get(), online.Get()
+		}
+		for _, e := range rooms {
+			if f != 0 && e.Platform != libraryPlatforms[f] || on && v.status(e) != platform.Online {
 				continue
 			}
-			keys = append(keys, k)
+			if q != "" && !strings.Contains(strings.ToLower(e.Name+" "+e.RoomID), q) {
+				continue
+			}
+			keys = append(keys, casterKey(e))
 		}
 		return keys
 	}, slices.Equal[[]string]).Get
@@ -232,16 +264,18 @@ func (v *libraryView) room(key string) {
 	if !system {
 		initial = v.starred.Peek()[key]
 	}
-	get := func() config.Caster {
-		if !system {
+	var get func() config.Caster
+	var expanded *ui.Signal[bool]
+	if !system {
+		get = func() config.Caster {
 			if c, ok := v.starred.Get()[key]; ok {
 				return c
 			}
+			return initial
 		}
-		return initial
+		expanded = ui.NewSignal(false)
 	}
 	selected := func() bool { return slices.Contains(v.selected.Get(), key) }
-	expanded := ui.NewSignal(false)
 	components.ListRow(st.Theme, selected, func() {
 		line(func() {
 			components.IconButton(st.Theme, components.IconButtonOptions{Label: "选择 " + initial.Name, IconFunc: func() *ui.SVG {
@@ -268,10 +302,21 @@ func (v *libraryView) room(key string) {
 				return s.Of(s.Width(m.AvatarSize), s.Height(m.AvatarSize))
 			})).Children(func() {
 				ui.Show(func() bool { return v.flights.Get()[key] == "" }, func() {
-					ui.DynamicOn(func() string { room := get(); return avatarGlyph(room.Name, room.IsOfficial) }, func(_ string) { sourceAvatar(st, st.preset(ui.Untrack(get)), libraryAvatar(key)) })
+					if system {
+						sourceAvatar(st, v.preset(initial), libraryAvatar(key))
+						return
+					}
+					ui.DynamicOn(func() string { room := get(); return avatarGlyph(room.Name, room.IsOfficial) }, func(_ string) { sourceAvatar(st, v.preset(ui.Untrack(get)), libraryAvatar(key)) })
 				})
 			})
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space06)).Children(func() {
+				if system {
+					components.Label(st.Theme, initial.Name, theme.TextLabel, false).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
+					if initial.IsOfficial {
+						components.Badge(st.Theme, "官方", components.BadgeAccent)
+					}
+					return
+				}
 				components.Label(st.Theme, func() string { return get().Name }, theme.TextLabel, false).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Medium))
 				ui.Show(func() bool { return get().IsOfficial }, func() { components.Badge(st.Theme, "官方", components.BadgeAccent) })
 			})
@@ -306,6 +351,9 @@ func (v *libraryView) room(key string) {
 			}
 			components.IconButton(st.Theme, components.IconButtonOptions{Label: "调整 " + initial.Name, Tooltip: "调整 " + initial.Name, Icon: icons.SlidersHorizontal, Size: components.CompactButton, Round: true, Selected: expanded.Get, OnClick: func() { expanded.Set(!expanded.Peek()) }})
 		}).Drag(libraryDrag(key))
+		if system {
+			return
+		}
 		ui.Show(expanded.Get, func() {
 			settingsGroup(0, func() {
 				components.InsetWell(st.Theme, func() {
@@ -336,19 +384,33 @@ func (v *libraryView) room(key string) {
 	})
 }
 
-func (st *State) preset(c config.Caster) Preset {
+func presetOf(c config.Caster) Preset {
 	p := Preset{Name: c.Name, Platform: c.Platform, Official: c.IsOfficial, key: casterKey(c)}
 	if p.Platform == "" {
 		if room, err := platform.ParseRoom(c.URL); err == nil {
 			p.Platform = room.Platform
 		}
 	}
+	return p
+}
+
+func (st *State) preset(c config.Caster) Preset {
+	p := presetOf(c)
 	for _, e := range st.Roster {
 		if e.key == p.key {
-			p.bitmap = e.bitmap
-			p.avatarPath = e.avatarPath
+			p.bitmap, p.avatarPath = e.bitmap, e.avatarPath
 			break
 		}
+	}
+	return p.resolveAvatar()
+}
+
+// preset resolves a caster through the snapshot of the roster taken when the
+// preferences view mounted, avoiding a roster scan for every row and avatar.
+func (v *libraryView) preset(c config.Caster) Preset {
+	p := presetOf(c)
+	if e, ok := v.roster[p.key]; ok {
+		p.bitmap, p.avatarPath = e.bitmap, e.avatarPath
 	}
 	return p.resolveAvatar()
 }
@@ -430,8 +492,8 @@ func (v *libraryView) group(id string) {
 		}, func(_ string) {
 			e, _ := findSource(st.Workspace.Peek().Library, key)
 			ui.Show(func() bool { return v.flights.Get()[key] == id }, func() {
-				sourceAvatar(st, st.preset(e), libraryAvatar(key))
-			}, func() { sourceAvatar(st, st.preset(e), memberMatch{id, key}) })
+				sourceAvatar(st, v.preset(e), libraryAvatar(key))
+			}, func() { sourceAvatar(st, v.preset(e), memberMatch{id, key}) })
 		})
 	}
 	components.GroupTarget(st.Theme, over.Get, func() {

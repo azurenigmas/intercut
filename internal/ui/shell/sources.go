@@ -156,7 +156,11 @@ func (st *State) storeWorkspace(ws config.Workspace) error {
 	}
 	st.Workspace.Set(ws)
 	if ui.Untrack(st.sourceCount) < 2 {
-		st.DelayOpen.Set(false)
+		// Delay and replay need a multi-source stage; the quality popover
+		// remains useful for a single stream and keeps its open selection.
+		if st.popover() == PopoverDelay || st.popover() == PopoverReplay {
+			st.setPopover(PopoverNone)
+		}
 	}
 	if prev.Settings == ws.Settings && reflect.DeepEqual(prev.Casters, ws.Casters) {
 		return nil

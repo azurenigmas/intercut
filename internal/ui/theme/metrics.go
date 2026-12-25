@@ -48,6 +48,12 @@ type LayoutMetrics struct {
 	SettingsMaxWidth   float32
 	SettingsMaxHeight  float32
 	PiPMaxWidth        float32
+
+	// Stage popover widths are the only widths callers may pass to a stage
+	// popover panel, so no shell file ever writes a magic number again.
+	StagePopoverCompact float32 // 紧凑舞台（compactStage）弹层宽
+	StagePopoverNarrow  float32 // 清晰度弹层宽
+	StagePopoverWide    float32 // 播放延迟与高能回看弹层宽
 }
 
 // DefaultLayout is the reference window geometry at DefaultUIFontSize.
@@ -64,6 +70,10 @@ var DefaultLayout = LayoutMetrics{
 	SettingsMaxWidth:   620,
 	SettingsMaxHeight:  690,
 	PiPMaxWidth:        208,
+
+	StagePopoverCompact: 224,
+	StagePopoverNarrow:  304,
+	StagePopoverWide:    360,
 }
 
 // ControlMetrics defines control sizing, icon proportions, spacing scale and
@@ -176,6 +186,22 @@ func Pill(height float32) float32 { return height / 2 }
 
 // Concentric returns the inner radius that stays concentric inside outer
 // after padding: max(4 DIP, outer - padding), scaled with the UI.
+//
+// Both outer and padding are DIP values already multiplied by Scale, and the
+// 4 DIP floor scales with the UI as well, so a nested shape never pinches to
+// a hard corner at MinUIFontSize or balloons at MaxUIFontSize. Callers pass
+// the container radius and the container padding that separates the two
+// shapes:
+//
+//   - a stage popover uses ControlMetrics.PanelRadius as its outer radius;
+//   - a row inside that popover uses Concentric(PanelRadius, Space(Space12)),
+//     matching the popover's horizontal padding;
+//   - a compact button inside that row uses ButtonRadius(InlineHeight), which
+//     never exceeds half its height.
+//
+// Pair the radius with 4 DIP multiple spacing tokens (Space04/08/12/16/20/24,
+// each through Space) for new surfaces; Space02/Space06/Space10 remain only
+// in pre-existing code.
 func (m ControlMetrics) Concentric(outer, padding float32) float32 {
 	floor := float32(4)
 	if m.Scale > 0 {

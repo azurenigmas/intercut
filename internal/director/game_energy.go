@@ -27,6 +27,17 @@ func BuildGameEnergyCurve(
 	officialRMS []float64,
 	winStartMs, winEndMs int64,
 ) GameEnergyCurve {
+	return buildGameEnergyCurveWithChat(officialID, segments, envOriginMs, envStepMs, officialRMS, winStartMs, winEndMs, nil)
+}
+
+func buildGameEnergyCurveWithChat(
+	officialID string,
+	segments []Segment,
+	envOriginMs, envStepMs int64,
+	officialRMS []float64,
+	winStartMs, winEndMs int64,
+	peaks []ChatPeak,
+) GameEnergyCurve {
 	const stepMs = int64(1000)
 	if winEndMs <= winStartMs {
 		return GameEnergyCurve{OriginMs: winStartMs, StepMs: stepMs}
@@ -144,6 +155,50 @@ func BuildGameEnergyCurve(
 				vals[b] = 0.55
 			case k == 1:
 				vals[b] = 0.20
+			}
+		}
+	}
+
+	// 2b. Optional authorized cross-room chat peaks. Contributions are clipped to the
+	// requested window, weighted by covered seconds and merged by maximum per bucket
+	// (never summed), then pass through the unchanged smoothing and rounding below.
+	if len(peaks) > 0 {
+		chatAdd := make([]float64, bins)
+		for _, peak := range peaks {
+			base, ok := chatPeakWeight(peak)
+			if !ok {
+				continue
+			}
+			t0 := maxInt64(peak.TimelineMS-ChatPeakHalfWindowMs, winStartMs)
+			t1 := minInt64(peak.TimelineMS+ChatPeakHalfWindowMs, winEndMs)
+			if t1 <= t0 {
+				continue
+			}
+			b0 := int((t0 - winStartMs) / stepMs)
+			b1 := int((t1 - 1 - winStartMs) / stepMs)
+			if b0 < 0 {
+				b0 = 0
+			}
+			if b1 >= bins {
+				b1 = bins - 1
+			}
+			for b := b0; b <= b1; b++ {
+				bs := winStartMs + int64(b)*stepMs
+				be := bs + stepMs
+				start := maxInt64(t0, bs)
+				end := minInt64(t1, be)
+				if end <= start {
+					continue
+				}
+				contrib := base * float64(end-start) / 1000.0
+				if contrib > chatAdd[b] {
+					chatAdd[b] = contrib
+				}
+			}
+		}
+		for b := range vals {
+			if chatAdd[b] > 0 {
+				vals[b] += chatAdd[b]
 			}
 		}
 	}

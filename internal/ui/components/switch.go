@@ -36,6 +36,9 @@ func Switch(st *theme.Store, on *ui.Signal[bool], label string, onUserChange ...
 			p := st.Palette.Get()
 			m := st.Controls.Get()
 			bg := p.Element.Pressed
+			if !p.Dark {
+				bg = p.Border.Strong.Mix(p.Text.Muted, 0.45)
+			}
 			if on.Get() {
 				bg = p.Accent.Foreground
 			}
@@ -60,9 +63,20 @@ func Switch(st *theme.Store, on *ui.Signal[bool], label string, onUserChange ...
 			s.Dynamic(func() s.Attr {
 				p := st.Palette.Get()
 				if on.Get() {
-					return s.Of(
+					attr := s.Of(
 						s.X(travel),
 						s.Background(p.Accent.OnAccent),
+					)
+					if !p.Dark {
+						attr = s.Of(attr, s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(24, 24, 22, 0.18)}))
+					}
+					return attr
+				}
+				if !p.Dark {
+					return s.Of(
+						s.X(0),
+						s.Background(p.Surface.Elevated),
+						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(24, 24, 22, 0.16)}),
 					)
 				}
 				return s.Of(

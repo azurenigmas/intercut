@@ -220,20 +220,24 @@ func updateSection(ctx context.Context, st *State) {
 	}
 
 	snap := st.updateState
+	// Probe once per mount because MyGo Updater.Enabled() checks directory writability.
+	disabled := snap.Peek().Status == UpdateIdle && !st.Updater.Enabled()
+	displaySnap := func() UpdateSnapshot {
+		v := snap.Get()
+		if v.Status == UpdateIdle && disabled {
+			v.Status = UpdateDisabled
+		}
+		return v
+	}
 	errorOpen := ui.NewSignal(false)
-	ui.Watch(func() UpdateStatus { return snap.Get().Status }, func(next, _ UpdateStatus) {
+	ui.Watch(func() UpdateStatus { return displaySnap().Status }, func(next, _ UpdateStatus) {
 		if next != UpdateError {
 			errorOpen.Set(false)
 		}
 	})
 
-	// Initialize disabled status once if self-update is unavailable in this build.
-	if snap.Peek().Status == UpdateIdle && !st.Updater.Enabled() {
-		snap.Set(UpdateSnapshot{Status: UpdateDisabled})
-	}
-
 	progress := motion.Follow(func() float32 {
-		v := snap.Get()
+		v := displaySnap()
 		if v.Status == UpdateReady {
 			return 1
 		}
@@ -244,7 +248,7 @@ func updateSection(ctx context.Context, st *State) {
 	})
 
 	statusLine := func() string {
-		v := snap.Get()
+		v := displaySnap()
 		switch v.Status {
 		case UpdateChecking:
 			return "正在检查更新…"
@@ -282,7 +286,7 @@ func updateSection(ctx context.Context, st *State) {
 	}
 
 	badgeText := func() string {
-		v := snap.Get()
+		v := displaySnap()
 		switch v.Status {
 		case UpdateAvailable:
 			if ver := formatVersionTag(v.Version); ver != "" {
@@ -299,7 +303,7 @@ func updateSection(ctx context.Context, st *State) {
 	}
 
 	badgeTone := func() components.BadgeTone {
-		switch snap.Get().Status {
+		switch displaySnap().Status {
 		case UpdateAvailable, UpdateDownloading:
 			return components.BadgeAccent
 		case UpdateReady, UpdateUpToDate:
@@ -325,7 +329,7 @@ func updateSection(ctx context.Context, st *State) {
 				s.Dynamic(func() s.Attr {
 					sz := st.Theme.Settings.Get().UIFontSize
 					col := st.Theme.Palette.Get().Text.Muted
-					if snap.Get().Status == UpdateError {
+					if displaySnap().Status == UpdateError {
 						col = st.Theme.Palette.Get().Status.Danger.Foreground
 					}
 					return s.Of(
@@ -338,7 +342,7 @@ func updateSection(ctx context.Context, st *State) {
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Gap(theme.Space08)).Children(func() {
-			ui.DynamicOn(func() UpdateStatus { return snap.Get().Status }, func(status UpdateStatus) {
+			ui.DynamicOn(func() UpdateStatus { return displaySnap().Status }, func(status UpdateStatus) {
 				ui.Row().Style(
 					s.Align(s.Center), s.Gap(theme.Space08),
 					ui.Animate(motion.Fade),
@@ -349,7 +353,7 @@ func updateSection(ctx context.Context, st *State) {
 						loading.Ring(loading.Options{Size: 16, Color: st.Theme.Palette.Peek().Accent.Foreground}).Label("检查更新中")
 					case UpdateDownloading:
 						ui.Text(func() string {
-							v := snap.Get()
+							v := displaySnap()
 							if v.Total <= 0 {
 								return "0%"
 							}
@@ -397,7 +401,7 @@ func updateSection(ctx context.Context, st *State) {
 	})
 
 	// Animated GPU progress rail while downloading an update.
-	ui.Show(func() bool { return snap.Get().Status == UpdateDownloading }, func() {
+	ui.Show(func() bool { return displaySnap().Status == UpdateDownloading }, func() {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Gap(theme.Space06), s.Padding(theme.Space04, 0, 0, 0),
 			ui.Animate(motion.PageContent),
@@ -427,7 +431,7 @@ func updateSection(ctx context.Context, st *State) {
 
 	// Expandable raw error details for troubleshooting without single-line truncation.
 	ui.Show(func() bool {
-		v := snap.Get()
+		v := displaySnap()
 		return v.Status == UpdateError && strings.TrimSpace(v.Detail) != ""
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space06)).Children(func() {
@@ -481,7 +485,7 @@ func updateSection(ctx context.Context, st *State) {
 						)
 					}),
 				).Children(func() {
-					ui.Text(func() string { return strings.TrimSpace(snap.Get().Detail) }).Style(
+					ui.Text(func() string { return strings.TrimSpace(displaySnap().Detail) }).Style(
 						s.Width(s.Fill),
 						s.Font(theme.MonoFontFamily),
 						s.Dynamic(func() s.Attr {
@@ -500,7 +504,7 @@ func updateSection(ctx context.Context, st *State) {
 
 	// Animated release-notes preview card when a newer version is available.
 	ui.Show(func() bool {
-		v := snap.Get()
+		v := displaySnap()
 		return v.Status == UpdateAvailable && strings.TrimSpace(v.Notes) != ""
 	}, func() {
 		ui.Column().Style(
@@ -513,14 +517,14 @@ func updateSection(ctx context.Context, st *State) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				components.Label(st.Theme, "更新内容", theme.TextCaption, true).Style(s.FontWeight(s.Medium))
 				components.Label(st.Theme, func() string {
-					d := snap.Get().Date
+					d := displaySnap().Date
 					if d.IsZero() {
 						return ""
 					}
 					return d.Format("2006-01-02")
 				}, theme.TextCaption, true).Style(s.Font(theme.FigureFontFamily), s.FontFeatures("tnum"))
 			})
-			ui.Text(func() string { return strings.TrimSpace(snap.Get().Notes) }).Style(
+			ui.Text(func() string { return strings.TrimSpace(displaySnap().Notes) }).Style(
 				s.Width(s.Fill),
 				s.Dynamic(func() s.Attr {
 					sz := st.Theme.Settings.Get().UIFontSize

@@ -17,6 +17,7 @@ import (
 type admission struct {
 	lane  *lane
 	first int64 // first verified native sample at analysisRate
+	qual  *qualification
 }
 
 func (src *source) accepts(t *tracking) bool {
@@ -75,6 +76,11 @@ func (s *Session) clearContentLocked(src *source) {
 }
 
 func (s *Session) revokeLocked(src *source) {
+	if a := src.admission.Load(); a != nil {
+		a.qual.invalidate()
+	}
+	// Losing a source also ends the pairing context.
+	s.addContextBoundaryAt(s.elapsed(analysisRate)/16, "revoke")
 	src.admission.Store(nil)
 	clear(src.references[:])
 	src.track.Store(nil)
@@ -119,7 +125,21 @@ func (s *Session) canProbe(src *source, l *lane, pts int64) bool {
 		(src.lastProbe.IsZero() || pts-src.lastProbePTS >= ingest.Clock)
 }
 
+// boundaryTimelineMS maps an observed source PTS to the aligned session
+// timeline. Without a locked tracking snapshot the current programme time is
+// used as a conservative approximation.
+func (s *Session) boundaryTimelineMS(src *source, l *lane, pts int64) int64 {
+	native := pts * analysisRate / ingest.Clock
+	if t := src.track.Load(); t != nil && src.accepts(t) && t.lane == l && t.status.EligibleForDirector() {
+		return t.timeline(native) / 16
+	}
+	return s.elapsed(analysisRate) / 16
+}
+
 func (s *Session) observeLocked(src *source, l *lane, pts int64, e content.Evidence, now time.Time) {
+	// Associate the boundary with the observed source PTS so a delayed
+	// programme and late transcripts split at the real timeline position.
+	s.noteContentBoundary(e, s.boundaryTimelineMS(src, l, pts))
 	before := src.kind()
 	src.lastProbe, src.lastProbePTS = now, pts
 	src.evidence = e
@@ -130,7 +150,7 @@ func (s *Session) observeLocked(src *source, l *lane, pts int64, e content.Evide
 	}
 	if kind == content.Match {
 		l.safety.Store(nil)
-		src.admission.Store(&admission{l, media.SamplesAt(src.detector.Since, analysisRate)})
+		src.admission.Store(&admission{l, media.SamplesAt(src.detector.Since, analysisRate), s.newQualificationLocked(src)})
 		if s.sources[src.profile.ID] == src {
 			s.reconcileLocked()
 		}

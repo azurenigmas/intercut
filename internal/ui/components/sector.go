@@ -71,16 +71,16 @@ func sectorRay(p *ui.Painter, origin, d ui.Point, start, length float32, ink s.C
 	})
 }
 
-func (side Sector) paint(p *ui.Painter, r ui.Rect, pal theme.Palette, ink s.Color, v, h float32) {
+func (side Sector) paint(p *ui.Painter, r ui.Rect, bg, border, ink s.Color, v, h float32) {
 	if v >= 1 {
-		p.Fill(r, pal.Surface.Background, 0)
+		p.Fill(r, bg, 0)
 		return
 	}
 	vertex := side.vertex(r, v)
 	if v > 0 || h > 0 {
 		// One conic fill. There is no path coverage bitmap to regenerate
 		// when the vertex moves outside the window.
-		tint := pal.Surface.Background.Mix(ink, .16*h*(1-v))
+		tint := bg.Mix(ink, .16*h*(1-v))
 		tint = tint.Alpha(min(1, 2*v+.28*h))
 		p.FillConicGradient(r, ui.ConicGradient{
 			Center: ui.Point{X: vertex.X / r.W, Y: vertex.Y / r.H},
@@ -94,7 +94,7 @@ func (side Sector) paint(p *ui.Painter, r ui.Rect, pal theme.Palette, ink s.Colo
 	rays := [...]ui.Point{{Y: -1}, {X: .8660254, Y: .5}, {X: -.8660254, Y: .5}}
 	origin := ui.Point{X: r.X + vertex.X, Y: r.Y + vertex.Y}
 	length := float32(math.Hypot(float64(r.W), float64(r.H)))
-	color := pal.Border.Strong.Mix(ink, h*.55).Alpha(.58 + .35*h)
+	color := border.Mix(ink, h*.55).Alpha(.58 + .35*h)
 	for i, d := range rays {
 		// The third ray shares the moving vertex, fading into the corner
 		// while the two edges of the selected sector push out.
@@ -106,7 +106,7 @@ func (side Sector) paint(p *ui.Painter, r ui.Rect, pal theme.Palette, ink s.Colo
 			if v >= .5 {
 				continue
 			}
-			rayColor = pal.Border.Strong.Alpha(.58 * (1 - 2*v))
+			rayColor = border.Alpha(.58 * (1 - 2*v))
 		}
 		start := min(224, r.W*.25) * (1 - v)
 		if d.X == 0 {
@@ -116,17 +116,59 @@ func (side Sector) paint(p *ui.Painter, r ui.Rect, pal theme.Palette, ink s.Colo
 	}
 }
 
+// sectorIconMaskMax bounds the rasterized mask of the large decorative sector
+// icons in physical pixels. On high-DPI windows the full tile would rasterize
+// an oversized mask on every cold start; a mask near this size is scaled back
+// up over the tile by the painter instead.
+const sectorIconMaskMax = 224
+
+// snapDevice rounds a DIP coordinate to MyGo's device-pixel grid, matching how
+// Painter.Icon snaps the rect it paints.
+func snapDevice(v, scale float32) float32 {
+	return float32(math.Floor(float64(v*scale) + 0.5 + 1e-3))
+}
+
+// sectorIcon paints the decorative SVG into a small, pixel-aligned mask and
+// transforms it over the tile's snapped device rect, so size, position and
+// pose stay identical while the mask stays bounded.
+func sectorIcon(p *ui.Painter, svg *ui.SVG, tile ui.Rect, ink s.Color) {
+	scale := p.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+	x0, y0 := snapDevice(tile.X, scale), snapDevice(tile.Y, scale)
+	x1, y1 := snapDevice(tile.X+tile.W, scale), snapDevice(tile.Y+tile.H, scale)
+	w, h := x1-x0, y1-y0
+	if w <= sectorIconMaskMax && h <= sectorIconMaskMax {
+		p.Icon(svg, tile, ink)
+		return
+	}
+	maskW := min(w, float32(sectorIconMaskMax))
+	maskH := min(h, float32(sectorIconMaskMax))
+	p.Transform(ui.Matrix{
+		A: w / maskW,
+		D: h / maskH,
+		X: x0 / scale,
+		Y: y0 / scale,
+	}, func() {
+		p.Icon(svg, ui.Rect{W: maskW / scale, H: maskH / scale}, ink)
+	})
+}
+
 // SectorScene lets the three buttons follow the same navigation playhead.
 type SectorScene struct {
-	accent             *ui.AnimatedColor
+	accent, bg, border *ui.AnimatedColor
 	moving             *ui.Memo[bool]
 	Home               func() bool
 	Expand, Visibility func() float32
 }
 
 func NewSectorScene(st *theme.Store, home func() bool, expand, visibility func() float32) SectorScene {
+	anim := motion.GlideColor(motion.Theme)
 	return SectorScene{Home: home, Expand: expand, Visibility: visibility,
-		accent: ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Accent.Foreground }, motion.GlideColor(motion.Theme)),
+		accent: ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Accent.Foreground }, anim),
+		bg:     ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Surface.Background }, anim),
+		border: ui.AnimateColorTo(func() s.Color { return st.Palette.Get().Border.Strong }, anim),
 		moving: ui.NewMemo(func() bool { return expand() > 0 }),
 	}
 }
@@ -159,7 +201,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 			if v > 0 && !ui.Untrack(active) {
 				return
 			}
-			side.paint(p, r, st.Palette.Peek(), accent.Peek(), v, intensity.Peek())
+			side.paint(p, r, scene.bg.Peek(), scene.border.Peek(), accent.Peek(), v, intensity.Peek())
 		})
 		ui.Effect(func() {
 			if active() {
@@ -169,7 +211,8 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 			}
 			intensity.Get()
 			accent.Get()
-			st.Palette.Get()
+			scene.bg.Get()
+			scene.border.Get()
 			lines.Repaint()
 		})
 		art := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Right(0),
@@ -195,7 +238,7 @@ func (scene SectorScene) Button(st *theme.Store, side Sector, label string, icon
 			if p.Preferences().HighContrast || focus.Peek() {
 				alpha += .32
 			}
-			p.Icon(icon.SVG(), side.tile(r), st.Palette.Peek().Text.Muted.Mix(accent.Peek(), h).Alpha(alpha))
+			sectorIcon(p, icon.SVG(), side.tile(r), st.Palette.Peek().Text.Muted.Mix(accent.Peek(), h).Alpha(alpha))
 		})
 		ui.Effect(func() { intensity.Get(); accent.Get(); focus.Get(); st.Palette.Get(); art.Repaint() })
 	})

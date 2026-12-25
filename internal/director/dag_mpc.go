@@ -19,6 +19,9 @@ type MPCOptions struct {
 	GameResonance    float64 // Objective E_game(t) * excitement modulation weight (default 0.65)
 	EnableJLCut      bool    // Enable safe J-Cut audio lead-in on verified quiet seams (default true)
 	JCutLeadMs       int64   // Target J-Cut audio lead-in duration (default 200ms)
+	// Internal ablation switches used by tests; production defaults keep bonuses on.
+	DisableTacticalBonus bool
+	DisableReversalBonus bool
 }
 
 // DefaultMPCOptions returns KPL-tuned MPC parameters preserving zero speech interruption.
@@ -69,6 +72,9 @@ type MPCStats struct {
 	AvgSolveMs          float64 `json:"avg_solve_ms"`
 	RedundancyPenalties int     `json:"redundancy_penalties"`
 	JCutCount           int     `json:"j_cut_count"`
+	ContrastRelays      int     `json:"contrast_relays"`
+	ComplementaryRelays int     `json:"complementary_relays"`
+	BoomerangPayoffs    int     `json:"boomerang_payoffs"`
 }
 
 // MPCScheduler implements global Utterance-DAG Viterbi DP with rolling-horizon MPC execution,
@@ -78,6 +84,9 @@ type MPCScheduler struct {
 	MatchZeroByCaster map[string]int64
 	GameEnergy        GameEnergyCurve
 	LastStats         MPCStats
+	// EvidenceProvider supplies independent support for offline reversal candidates. When
+	// nil, a conservative offline evidence builder is used (OfficialValid=false).
+	EvidenceProvider func(anchor Segment) Evidence
 }
 
 // NewMPCScheduler constructs a rolling-horizon MPC scheduler.
@@ -97,11 +106,15 @@ type atomicUtterance struct {
 	casterID        string
 	startMs         int64
 	endMs           int64
+	sourceStart     int64
+	sourceEnd       int64
 	prevUsableEndMs int64
 	nextUsableStart int64 // 0 if none
 	cleanStart      bool
 	cleanEnd        bool
 	energy          float64
+	rmsDB           float64
+	peakDB          float64
 	text            string
 }
 
@@ -117,6 +130,9 @@ type turnNode struct {
 	text            string
 	isOfficial      bool
 	reason          string
+	firstSentence   Segment
+	lastSentence    Segment
+	atoms           []atomicUtterance // immutable view of this turn's source atoms
 }
 
 // Schedule generates a continuous, non-overlapping EDL Plan across [windowStartMs, windowEndMs]
@@ -150,6 +166,31 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 	}
 	active, byID, officialID := pool.active, pool.byID, pool.officialID
 	targetShare := pool.targetShare
+
+	// Semantic bonuses and final EDL statistics are offline-only. Live ScheduleLive keeps
+	// producing the original EDL prior and applies relation/reversal scoring in relayPath.
+	enableBonuses := history == nil
+	var evidenceFor func(Segment) Evidence
+	if enableBonuses {
+		rawEvidence := s.EvidenceProvider
+		if rawEvidence == nil {
+			rawEvidence = func(anchor Segment) Evidence {
+				return BuildOfflineEvidence(anchor, OfflineEvidenceOptions{
+					OfficialID: officialID, OfficialValid: false, Curve: s.GameEnergy, Segments: segments,
+				})
+			}
+		}
+		cache := make(map[string]Evidence)
+		evidenceFor = func(anchor Segment) Evidence {
+			key := SentenceKey(anchor)
+			if ev, ok := cache[key]; ok {
+				return ev
+			}
+			ev := rawEvidence(anchor)
+			cache[key] = ev
+			return ev
+		}
+	}
 
 	hasBoundaryMeta := false
 	for _, seg := range segments {
@@ -202,7 +243,10 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 		prevSpeechEndMs   = windowStartMs
 		consecutivePrevMs = int64(0)
 		prevText          = ""
+		prevSentence      Segment
+		prefixSentences   []Segment
 		totalSolveNs      int64
+		semanticCaches    = newSemanticSolveCaches()
 	)
 
 	var committed []Cut
@@ -220,6 +264,16 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 			exposure = append(append(make([]Cut, 0, len(committed)+len(cuts)), committed...), cuts...)
 		}
 		fairness := computeFairnessFactors(exposure, active, targetShare, cursor, opts.FairnessWinMs)
+		if enableBonuses && len(prefixSentences) > 0 {
+			cutoff := cursor - ReversalMaxGapMs - opts.TailGraceMs - 2000
+			keep := 0
+			for keep < len(prefixSentences) && prefixSentences[keep].EndMs < cutoff {
+				keep++
+			}
+			if keep > 0 {
+				prefixSentences = append(prefixSentences[:0], prefixSentences[keep:]...)
+			}
+		}
 
 		t0 := time.Now()
 		path, redCount := s.solveHorizonDP(
@@ -237,8 +291,13 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 			prevCaster,
 			consecutivePrevMs,
 			prevText,
+			prevSentence,
+			prefixSentences,
 			officialID,
 			opts,
+			evidenceFor,
+			enableBonuses,
+			semanticCaches,
 		)
 		totalSolveNs += time.Since(t0).Nanoseconds()
 		s.LastStats.SolveCalls++
@@ -271,6 +330,7 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 				prevCaster = holdCaster
 				consecutivePrevMs = cutEnd - cursor
 				prevText = ""
+				prevSentence = Segment{}
 			}
 			prevSpeechEndMs = cutEnd
 			cursor = cutEnd
@@ -344,6 +404,7 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 						prevCaster = bridgeCaster
 						consecutivePrevMs = inMs - cursor
 						prevText = ""
+						prevSentence = Segment{}
 					}
 					prevSpeechEndMs = inMs
 					cursor = inMs
@@ -390,6 +451,18 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 				consecutivePrevMs = outMs - cursor
 			}
 			prevText = node.text
+			prevSentence = Segment{}
+			if enableBonuses && !node.isOfficial && node.casterID != officialID {
+				// The committed cut can be shorter than the proposed node.
+				// Only whole sentences inside its actual interval are history.
+				for _, atom := range node.atoms {
+					if atom.startMs < cursor || atom.endMs > outMs || atom.endMs <= atom.startMs || !atom.cleanStart || !atom.cleanEnd {
+						continue
+					}
+					prevSentence = atom.segment()
+					prefixSentences = append(prefixSentences, prevSentence)
+				}
+			}
 			if node.isOfficial {
 				prevSpeechEndMs = outMs
 			} else {
@@ -428,11 +501,18 @@ func (s *MPCScheduler) schedule(profiles []CasterProfile, segments []Segment, wi
 		s.LastStats.AvgSolveMs = round2(s.LastStats.TotalSolveMs / float64(s.LastStats.SolveCalls))
 	}
 
-	return Plan{
+	plan := Plan{
 		WindowStartMs: windowStartMs,
 		WindowEndMs:   windowEndMs,
 		Cuts:          coalesced,
-	}, nil
+	}
+	if enableBonuses {
+		_, relayStats := AnalyzeFinalEDL(plan, segments, officialID, evidenceFor)
+		s.LastStats.ContrastRelays = relayStats.ContrastRelays
+		s.LastStats.ComplementaryRelays = relayStats.ComplementaryRelays
+		s.LastStats.BoomerangPayoffs = relayStats.BoomerangPayoffs
+	}
+	return plan, nil
 }
 
 func buildAllTurnNodes(segsByCaster, allSegsByCaster map[string][]Segment, winStart, winEnd int64, opts Options) []turnNode {
@@ -460,6 +540,7 @@ func buildAllTurnNodes(segsByCaster, allSegsByCaster map[string][]Segment, winSt
 			// Generate 1-, 2-, and 3-atom turn candidates starting at atom i.
 			var sb strings.Builder
 			maxEnergy := 0.0
+			firstSentence := atoms[i].segment()
 			for k := 0; k < 3 && i+k < len(atoms); k++ {
 				a := atoms[i+k]
 				if k > 0 {
@@ -541,6 +622,9 @@ func buildAllTurnNodes(segsByCaster, allSegsByCaster map[string][]Segment, winSt
 					cleanEnd:        a.cleanEnd,
 					energy:          maxEnergy,
 					text:            sb.String(),
+					firstSentence:   firstSentence,
+					lastSentence:    a.segment(),
+					atoms:           atoms[i : i+k+1],
 				})
 
 				// Once a chained turn already exceeds MaxTurnMs, stop extending further.
@@ -586,6 +670,8 @@ func groupAtomicUtterances(casterID string, list []Segment, hardMaxMs int64) []a
 		endMs := first.EndMs
 		cleanEnd := first.CleanEnd
 		maxE := first.EnergyScore
+		rmsDB, peakDB := first.RMSdB, first.PeakdB
+		sourceEnd := first.SourceEnd
 		j := i
 		for !cleanEnd && j+1 < len(usable) {
 			nxt := usable[j+1]
@@ -598,6 +684,13 @@ func groupAtomicUtterances(casterID string, list []Segment, hardMaxMs int64) []a
 			if nxt.EnergyScore > maxE {
 				maxE = nxt.EnergyScore
 			}
+			if nxt.RMSdB > rmsDB {
+				rmsDB = nxt.RMSdB
+			}
+			if nxt.PeakdB > peakDB {
+				peakDB = nxt.PeakdB
+			}
+			sourceEnd = nxt.SourceEnd
 			sb.WriteString(nxt.Text)
 		}
 		nextStart := int64(0)
@@ -608,16 +701,36 @@ func groupAtomicUtterances(casterID string, list []Segment, hardMaxMs int64) []a
 			casterID:        casterID,
 			startMs:         first.StartMs,
 			endMs:           endMs,
+			sourceStart:     first.SourceStart,
+			sourceEnd:       sourceEnd,
 			prevUsableEndMs: prevEnd,
 			nextUsableStart: nextStart,
 			cleanStart:      first.CleanStart,
 			cleanEnd:        cleanEnd,
 			energy:          maxE,
+			rmsDB:           rmsDB,
+			peakDB:          peakDB,
 			text:            sb.String(),
 		})
 		i = j + 1
 	}
 	return atoms
+}
+
+func (a atomicUtterance) segment() Segment {
+	return Segment{
+		CasterID:    a.casterID,
+		StartMs:     a.startMs,
+		EndMs:       a.endMs,
+		SourceStart: a.sourceStart,
+		SourceEnd:   a.sourceEnd,
+		Text:        a.text,
+		RMSdB:       a.rmsDB,
+		PeakdB:      a.peakDB,
+		EnergyScore: a.energy,
+		CleanStart:  a.cleanStart,
+		CleanEnd:    a.cleanEnd,
+	}
 }
 
 func consecBucket(consecMs int64, opts Options) int {
@@ -634,6 +747,34 @@ func consecBucket(consecMs int64, opts Options) int {
 // across [cursor, horizonEnd]. Nodes whose utterances have not closed inside the visible
 // lookahead horizon (cutOutMs > horizonEnd+TailGraceMs or !cleanEnd) are excluded from full-turn
 // selection so rolling MPC obeys strict horizon causality.
+type semanticSegKey struct {
+	casterID                           string
+	text                               string
+	cleanStart, cleanEnd, ad, official bool
+}
+
+type semanticPairKey struct{ prev, next semanticSegKey }
+
+type semanticSolveCaches struct {
+	relation     map[semanticPairKey]TacticalRelation
+	lexical      map[semanticPairKey]bool
+	reversal     map[[2]string]float64
+	tactical     map[string]*tacticalSegmentInfo
+	redundancy   map[[2]string]float64
+	redundancyIn map[string]*textStats
+}
+
+func newSemanticSolveCaches() *semanticSolveCaches {
+	return &semanticSolveCaches{
+		relation:     make(map[semanticPairKey]TacticalRelation),
+		lexical:      make(map[semanticPairKey]bool),
+		reversal:     make(map[[2]string]float64),
+		tactical:     make(map[string]*tacticalSegmentInfo),
+		redundancy:   make(map[[2]string]float64),
+		redundancyIn: make(map[string]*textStats),
+	}
+}
+
 func (s *MPCScheduler) solveHorizonDP(
 	allNodes []turnNode,
 	active []CasterProfile,
@@ -645,8 +786,13 @@ func (s *MPCScheduler) solveHorizonDP(
 	prevCaster string,
 	consecutivePrevMs int64,
 	prevText string,
+	prevSentence Segment,
+	prefixSentences []Segment,
 	officialID string,
 	opts MPCOptions,
+	evidenceFor func(Segment) Evidence,
+	enableBonuses bool,
+	caches *semanticSolveCaches,
 ) ([]turnNode, int) {
 	// Filter nodes whose speech starts with full fade clearance after prevSpeechEndMs AND whose
 	// turn has a confirmed sentence end (cleanEnd=true) closing within the visible horizon.
@@ -699,6 +845,7 @@ func (s *MPCScheduler) solveHorizonDP(
 	// State is indexed by (nodeIdx, consecBucket) so shorter-consec paths that avoid future
 	// MaxTurnMs monopoly penalties are not prematurely pruned by higher-consec paths.
 	dp := make([][numBuckets]float64, n)
+	usedBonus := make([][numBuckets]float64, n)
 	parentNode := make([][numBuckets]int, n)
 	parentBucket := make([][numBuckets]int, n)
 	consec := make([][numBuckets]int64, n)
@@ -719,15 +866,83 @@ func (s *MPCScheduler) solveHorizonDP(
 	for i, node := range hNodes {
 		values[i] = s.scoreNodeValue(node, byID[node.casterID], fairness[node.casterID], opts)
 	}
-	pairs := make(map[[2]string]float64)
+	if caches == nil {
+		caches = newSemanticSolveCaches()
+	}
+	redundancyPairs := caches.redundancy
+	redundancyTexts := caches.redundancyIn
 	similarity := func(a, b string) float64 {
-		key := [2]string{a, b}
-		if v, ok := pairs[key]; ok {
-			return v
+		return redundancyScoreWithCache(a, b, redundancyTexts, redundancyPairs)
+	}
+	toSegKey := func(seg Segment) semanticSegKey {
+		return semanticSegKey{
+			casterID: seg.CasterID, text: seg.Text,
+			cleanStart: seg.CleanStart, cleanEnd: seg.CleanEnd,
+			ad: seg.IsAdOrFiller, official: seg.IsOfficialOnly,
 		}
-		v := RedundancyScore(a, b)
-		pairs[key] = v
-		return v
+	}
+	relationCache := caches.relation
+	lexicalCache := caches.lexical
+	reversalCache := caches.reversal
+	tacticalCache := caches.tactical
+	relationEdgeBonus := func(prev, next Segment) float64 {
+		if !enableBonuses || opts.DisableTacticalBonus || prev.Text == "" || next.Text == "" || prev.CasterID == "" || next.CasterID == "" || prev.CasterID == next.CasterID {
+			return 0
+		}
+		gap := next.StartMs - prev.EndMs
+		if gap < 0 || gap > TacticalMaxGapMs {
+			return 0
+		}
+		spk := semanticPairKey{prev: toSegKey(prev), next: toSegKey(next)}
+		rel, ok := relationCache[spk]
+		if !ok {
+			rel = analyzeTacticalRelationCached(prev, next, tacticalCache)
+			relationCache[spk] = rel
+		}
+		return rel.Bonus
+	}
+	reversalEdgeBonus := func(prev, next Segment) float64 {
+		if !enableBonuses || opts.DisableReversalBonus || evidenceFor == nil || prev.Text == "" || next.Text == "" || prev.CasterID == "" || next.CasterID == "" || prev.CasterID == next.CasterID {
+			return 0
+		}
+		gap := next.StartMs - prev.EndMs
+		if gap < ReversalMinGapMs || gap > ReversalMaxGapMs {
+			return 0
+		}
+		spk := semanticPairKey{prev: toSegKey(prev), next: toSegKey(next)}
+		lexical, seen := lexicalCache[spk]
+		if !seen {
+			_, _, lexical = parseReversalPair(prev, next)
+			lexicalCache[spk] = lexical
+		}
+		if !lexical {
+			return 0
+		}
+		pk := [2]string{SentenceKey(prev), SentenceKey(next)}
+		b, ok := reversalCache[pk]
+		if !ok {
+			b = 0
+			if rev, matched := MatchReversal(prev, next, evidenceFor(next)); matched {
+				b = BonusReversalMax * rev.Score
+			}
+			reversalCache[pk] = b
+		}
+		if b > BonusReversalMax {
+			b = BonusReversalMax
+		}
+		return b
+	}
+	edgeBonus := func(prev, next Segment, allowReversal bool) float64 {
+		best := relationEdgeBonus(prev, next)
+		if allowReversal {
+			if b := reversalEdgeBonus(prev, next); b > best {
+				best = b
+			}
+		}
+		if best > BonusReversalMax {
+			best = BonusReversalMax
+		}
+		return best
 	}
 	// Base edges from virtual root at cursor.
 	for j := 0; j < n; j++ {
@@ -782,9 +997,33 @@ func (s *MPCScheduler) solveHorizonDP(
 		}
 
 		b := consecBucket(newConsec, opts.Options)
-		cand := nodeVal - pen
+		bonus := 0.0
+		if enableBonuses && !nj.isOfficial {
+			if prevSentence.Text != "" {
+				bonus = relationEdgeBonus(prevSentence, nj.firstSentence)
+			}
+			if !opts.DisableReversalBonus && evidenceFor != nil {
+				for _, setup := range prefixSentences {
+					if setup.Text == "" {
+						continue
+					}
+					gap := nj.firstSentence.StartMs - setup.EndMs
+					if gap < ReversalMinGapMs || gap > ReversalMaxGapMs {
+						continue
+					}
+					if rb := reversalEdgeBonus(setup, nj.firstSentence); rb > bonus {
+						bonus = rb
+					}
+				}
+			}
+			if bonus > BonusCumulativeMax {
+				bonus = BonusCumulativeMax
+			}
+		}
+		cand := nodeVal - pen + bonus
 		if cand > dp[j][b] {
 			dp[j][b] = cand
+			usedBonus[j][b] = bonus
 			parentNode[j][b] = -1 // root
 			parentBucket[j][b] = -1
 			consec[j][b] = newConsec
@@ -860,9 +1099,25 @@ func (s *MPCScheduler) solveHorizonDP(
 				}
 
 				bj := consecBucket(nextConsec, opts.Options)
-				cand := dp[i][bi] + nodeVal - pen
-				if cand > dp[j][bj] {
+				bonus := 0.0
+				if enableBonuses && !ni.isOfficial && !nj.isOfficial {
+					raw := edgeBonus(ni.lastSentence, nj.firstSentence, false)
+					if raw > 0 {
+						avail := BonusCumulativeMax - usedBonus[i][bi]
+						if avail < 0 {
+							avail = 0
+						}
+						if raw > avail {
+							raw = avail
+						}
+						bonus = raw
+					}
+				}
+				cand := dp[i][bi] + nodeVal - pen + bonus
+				usedNew := usedBonus[i][bi] + bonus
+				if cand > dp[j][bj] || (cand == dp[j][bj] && usedNew < usedBonus[j][bj]) {
 					dp[j][bj] = cand
+					usedBonus[j][bj] = usedNew
 					parentNode[j][bj] = i
 					parentBucket[j][bj] = bi
 					consec[j][bj] = nextConsec

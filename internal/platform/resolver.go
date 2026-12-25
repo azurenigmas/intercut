@@ -111,7 +111,7 @@ func (c Chain) needsProbe(in Input, stream Stream) bool {
 	if c.Probe == nil || c.ForCapture && len(stream.variants) > 0 {
 		return false
 	}
-	if !c.ForCapture || in.Room.Platform != Douyu || stream.Resolver != "streamlink" {
+	if !c.ForCapture || in.Room.Platform != Douyu || (stream.Resolver != "streamlink" && stream.Resolver != "go-douyu" && stream.Resolver != "go-douyu-account") {
 		return true
 	}
 	u, err := url.Parse(stream.Address)
@@ -198,8 +198,17 @@ func mediaURL(s string) bool {
 }
 
 func PublicPage(ctx context.Context, input Input) (Stream, error) {
-	if input.Room.Platform == Bilibili {
+	switch input.Room.Platform {
+	case Bilibili:
 		if s, err := resolveBilibiliPlayInfo(ctx, input); err == nil {
+			return s, nil
+		}
+	case Huya:
+		if s, err := HuyaPlayInfo(ctx, input, nil); err == nil {
+			return s, nil
+		}
+	case Douyu:
+		if s, err := DouyuPlayInfo(ctx, input, nil); err == nil {
 			return s, nil
 		}
 	}

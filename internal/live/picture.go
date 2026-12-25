@@ -183,7 +183,7 @@ func (s *Session) addScene(sc scene, direct bool) {
 	s.scenes = append(s.scenes, sc)
 	// Source removal can race the openSlot started on the previous snapshot.
 	if sc.slot != nil && sc.slot.source.retired.Load() {
-		s.RequestRefresh()
+		s.requestRefreshLocked()
 	}
 	if direct {
 		s.warmPicture(sc.slot)
@@ -214,10 +214,29 @@ func (s *Session) SetVisualMode(mode config.VisualMode) {
 // Picture selects the last frame at or before the position MyGo reports as
 // heard. No source ring or device queue latency is subtracted a second time.
 func (s *Session) Picture(position time.Duration) (Presentation, bool) {
-	at := media.SamplesAt(position, media.LiveRate)
-	s.heard.Store(at)
+	return s.picture(0, media.SamplesAt(position, media.LiveRate), false)
+}
+
+// PictureForGeneration renders only while the caller still owns the current
+// output generation. A stale callback neither writes the heard cursor nor
+// returns a frame, and the generation check is serialised with the progress
+// update under presentMu so a reset can never interleave with it.
+func (s *Session) PictureForGeneration(generation uint64, position time.Duration) (Presentation, bool) {
+	return s.picture(generation, media.SamplesAt(position, media.LiveRate), true)
+}
+
+func (s *Session) picture(generation uint64, at int64, guarded bool) (Presentation, bool) {
 	s.presentMu.Lock()
 	defer s.presentMu.Unlock()
+	if guarded {
+		if generation != s.generation.Load() {
+			return Presentation{}, false
+		}
+		// Never bank progress against future PCM. If the reader raced
+		// publication, the next report will pick up the newly sent block.
+		at = max(s.heard.Load(), min(at, s.emittedTo.Load()))
+	}
+	s.heard.Store(at)
 	for len(s.scenes) > 1 && s.scenes[1].start <= at {
 		if old := s.scenes[0].slot; old != nil && old.stopVideo != nil {
 			old.stopVideo()

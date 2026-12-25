@@ -26,6 +26,14 @@ type transition struct {
 	requested    int   // pending delay requested when planning the shot
 	mode         string
 	opened       time.Time
+	// Selected explanation for the first hop. It travels with the chosen
+	// edge into splice so a re-solved preview can never rewrite it.
+	planID    uint64
+	reason    string
+	mask      uint32
+	bonus     float64
+	bonusKind string
+	cutID     uint64
 }
 
 type retiringSlot struct {
@@ -49,12 +57,18 @@ type programme struct {
 	plannedThrough   int64 // rendered sample at the last rolling solve
 	loudness         media.ProgramMeter
 	lastCut          int64
+	semanticEntry    int64 // first pure session sample after entry, seek or gap
 	history          []director.Cut
 	fairnessPool     map[string]float64
 	fairnessStart    int64
 	lastProgress     time.Time
 	lastCursor       int64
 	gap              gapEnvelope
+	evView           *evidenceView
+	// Steering state. A full programme replacement (resetOutput) clears both
+	// fields, which is exactly the reset semantics.
+	skip        *skipIntent
+	focusCaster string
 }
 
 func (s *Session) program() {
@@ -70,12 +84,22 @@ func (s *Session) program() {
 	ticker := time.NewTicker(12 * time.Millisecond)
 	defer ticker.Stop()
 	report := time.NewTicker(time.Second)
+	// The protocol record makes zero-candidate sessions distinguishable
+	// from old traces that never carried highlight events.
+	s.emitHighlightProtocol()
 	defer report.Stop()
 	settings := media.DefaultLookaheadMasterConfig()
 	settings.TargetLUFS = s.opts.Settings.TargetLUFS
 	settings.TruePeakDB = s.opts.Settings.TruePeakDB
 	delay := s.Delay()
 	p := programme{session: s, delay: delay, master: media.NewLiveMaster(settings, media.Budget(delay))}
+	// Final accounting runs after the last block was processed: settle the
+	// certification at the last valid heard cursor, then close the log.
+	defer func() {
+		p.settle(true)
+		s.emitHighlightSummary()
+		_ = s.closeHighlightLog()
+	}()
 	defer func() {
 		if p.active != nil {
 			p.active.stop()
@@ -91,6 +115,10 @@ func (s *Session) program() {
 			return
 		case done := <-s.restart:
 			p.resetOutput()
+			close(done)
+		case done := <-s.syncChan():
+			p.flushPCM()
+			p.settle(true)
 			close(done)
 		case <-report.C:
 			var mem runtime.MemStats
@@ -111,6 +139,7 @@ func (s *Session) program() {
 			if p.stalled(time.Now()) {
 				continue
 			}
+			p.syncSteering()
 			p.prepare()
 			budget := playbackBudget(p.delay)
 			lead := int64(budget.Master)*media.LiveRate/int64(time.Second) + media.LiveRate*133/100
@@ -122,6 +151,7 @@ func (s *Session) program() {
 					break
 				}
 			}
+			p.settle(false)
 		}
 	}
 }
@@ -160,13 +190,18 @@ func (p *programme) start() {
 		}
 		p.active = v
 		p.cursor = at
+		p.semanticEntry = at
 		p.delay = delay
 		p.master.SetBudget(playbackBudget(delay), p.emit)
 		s.applied.Store(int32(delay))
+		if a := s.audioInit(); a.continuity == 0 {
+			a.continuity = 1
+		}
 		s.addScene(scene{p.emitted, at, v}, delay == 0)
-		s.recordCut("", src.profile.ID, "start", 0)
-		s.commitSpan(p.emitted/48, at/48, src.profile.ID, false)
-		s.event("cut", "reason", "start", "source", src.profile.ID, "scene_sample", p.emitted, "timeline_sample", at, "delay", delay)
+		s.recordCut("", src.profile.ID, "start", 0, "start", EvidenceNone, 0)
+		s.commitSpan(p.emitted/48, at/48, src.profile.ID, false, 0, "start", EvidenceNone)
+		s.event("cut", "reason", "start", "source", src.profile.ID, "scene_sample", p.emitted, "timeline_sample", at, "delay", delay,
+			"cut_id", uint64(0), "output_epoch", s.audioInit().epoch, "director_reason", "start", "evidence_tags", []string{}, "bonus", 0.0)
 		return
 	}
 }
@@ -427,6 +462,19 @@ func (p *programme) plan() *transition {
 	var officialID string
 	var official []float64
 	var officialOrigin int64
+	// A runtime focus only applies to this solve, and only while no source
+	// is pinned by configuration. It never writes config, roster or store.
+	configPinned := false
+	for _, src := range sources {
+		if src.meta().Pinned {
+			configPinned = true
+			break
+		}
+	}
+	focus := ""
+	if !configPinned {
+		focus = p.focusCaster
+	}
 	for _, src := range sources {
 		t := src.track.Load()
 		v := src.speech.Load()
@@ -439,7 +487,7 @@ func (p *programme) plan() *transition {
 		tracks[id] = t
 		offsets[id] = t.aligned(start*48, media.LiveRate)/48 - start
 		profiles = append(profiles, director.CasterProfile{CasterID: id, PreferenceWeight: meta.Preference.Weight(),
-			QualityFactor: 1, IsOfficial: meta.IsOfficial, Pinned: meta.Pinned})
+			QualityFactor: 1, IsOfficial: meta.IsOfficial, Pinned: meta.Pinned || (focus != "" && id == focus)})
 		for _, seg := range v.segments {
 			// A locked track can drift between recognition and playback.
 			// Use the same native clock snapshot as the proposed decoder.
@@ -466,12 +514,14 @@ func (p *programme) plan() *transition {
 	var published bool
 	defer func() {
 		if !published {
-			s.publishPlan(nil, nil, 0)
+			s.publishPlan(nil, nil, 0, nil, "")
 		}
 	}()
 	if len(profiles) > 1 && len(segments) > 0 && p.readyToPlan(rules, segments) && byID[p.active.source.profile.ID] == p.active.source {
 		opts := rules.MPCOptions
-		curve := director.BuildGameEnergyCurve(officialID, segments, officialOrigin, 32, official, start, end)
+		// M1: the plan curve includes authorized chat peaks, while its
+		// original sources stay untouched for evidence.
+		curve := director.BuildGameEnergyCurveWithChat(officialID, segments, officialOrigin, 32, official, start, end, s.chatCurvePeaks(start, end))
 		if maxTurn := s.opts.Settings.MaxTurnSec; maxTurn > 0 {
 			opts.MaxTurnMs = max(opts.MinTurnMs, int64(maxTurn*1000))
 		}
@@ -485,15 +535,43 @@ func (p *programme) plan() *transition {
 			if len(edl.Cuts) == 1 && edl.Cuts[0].Reason == "pinned" {
 				id := edl.Cuts[0].CasterID
 				best = p.handoff(rules, byID[id], tracks[id], director.LiveTurn{}, normalStart)
+				if best != nil {
+					if focus != "" && id == focus && !configPinned {
+						best.reason, best.mask = ReasonUserFocus, EvidenceNone
+					} else {
+						best.reason, best.mask = ReasonPinned, EvidencePinned
+					}
+				}
 			} else {
 				rules.MPCOptions = opts
 				turns := scheduler.LiveTurns(profiles, segments, edl, history)
-				best, chosen = p.relayPath(rules, turns, segments, byID, tracks, end)
+				// M2/M3 need the real take-over point, not the shifted
+				// search start of this solve.
+				entryMS := (p.semanticEntry + 47) / 48
+				pc := planContext{delay: p.delay, startMS: entryMS, endMS: end, segments: segments, byID: byID, tracks: tracks}
+				best, chosen = p.relayPath(rules, turns, segments, byID, tracks, end, pc)
+				if best != nil {
+					// Explanation priority: the bonus actually earned by the
+					// first hop, then conditions provable from this EDL, then
+					// an ordinary relay. Later preview nodes never claim it.
+					best.reason, best.mask = mpcReason(best.bonusKind, edlReasonFor(edl.Cuts, chosen.CasterID, chosen.StartMs))
+				}
+				// A recorded skip only reorders the first hop through the same
+				// firstRelay guards. When it finds nothing, the relay result and
+				// its MPC reason stand untouched.
+				if skipped, turn, ok := p.skipPath(rules, turns, byID, tracks, segments, p.cursor-(p.rendered-p.lastCut), end); ok {
+					best, chosen = skipped, turn
+					best.reason, best.mask = ReasonUserSkip, EvidenceNone
+				}
 				if best != nil {
 					edl.Cuts = relayPreview(edl.Cuts, p.active.source.profile.ID, start, best, chosen)
 				}
 			}
-			s.publishPlan(edl.Cuts, segments, (p.rendered-p.cursor)/48)
+			var chosenCaster string
+			if best != nil {
+				chosenCaster = best.source.profile.ID
+			}
+			s.publishPlan(edl.Cuts, segments, (p.rendered-p.cursor)/48, best, chosenCaster)
 			if best != nil && best.videoAt <= p.cursor+3*media.LiveRate {
 				return best
 			}
@@ -625,7 +703,8 @@ func (p *programme) mix() bool {
 		}
 		p.missing += size
 	}
-	p.gap.apply(out, !ok)
+	touched := p.gap.apply(out, !ok)
+	p.recordBlock(ok, touched, p.cursor, size)
 	p.push(out)
 	p.cursor += size
 	return true
@@ -726,17 +805,34 @@ func (p *programme) splice(n *transition) bool {
 	if n.mode == "mode" && n.delay == 0 && p.delay != 0 {
 		p.dropLookahead()
 	}
+	s := p.session
 	from := p.active.source.profile.ID
 	sc := p.rendered + half + (n.videoAt - n.oldAt)
-	p.session.addScene(scene{sc, n.newAt + (n.videoAt - n.oldAt), n.slot}, n.delay == 0)
-	p.session.commitSpan(sc/48, (n.newAt+n.videoAt-n.oldAt)/48, n.source.profile.ID, n.videoAt > n.oldAt)
-	p.session.recordCut(from, n.source.profile.ID, n.mode, (n.videoAt-n.oldAt)/48)
-	p.session.event("cut", "source", n.source.profile.ID, "from", from, "reason", n.mode,
+	audioCenter := p.rendered + media.LiveFade/2
+	if n.reason == "" {
+		n.reason = n.mode
+	}
+	aState := s.audioInit()
+	cutID := aState.nextCutID()
+	n.cutID = cutID
+	if p.delay > 0 {
+		p.recordSplice(n, p.rendered)
+		aState.heardCuts = append(aState.heardCuts, pendingCut{cutID: cutID, center: audioCenter, epoch: aState.epoch, reason: n.reason, mask: n.mask})
+	}
+	if s.replay != nil {
+		s.replay.addCut(audioCenter, cutID, n.reason)
+	}
+	s.addScene(scene{sc, n.newAt + (n.videoAt - n.oldAt), n.slot}, n.delay == 0)
+	s.commitSpan(sc/48, (n.newAt+n.videoAt-n.oldAt)/48, n.source.profile.ID, n.videoAt > n.oldAt, cutID, n.reason, n.mask)
+	s.recordCut(from, n.source.profile.ID, n.mode, (n.videoAt-n.oldAt)/48, n.reason, n.mask, cutID)
+	s.event("cut", "source", n.source.profile.ID, "from", from, "reason", n.mode,
 		"audio_sample", p.rendered+half, "scene_sample", sc, "old_timeline", n.oldAt,
 		"timeline_sample", n.newAt, "fade_samples", media.LiveFade, "delay", n.delay,
 		"from_version", p.active.track.lane.epoch, "to_version", n.track.lane.epoch,
 		"from_native", p.active.track.aligned(n.oldAt, media.LiveRate)/3, "to_native", n.track.aligned(n.newAt, media.LiveRate)/3,
-		"speech_guard_pass", guardPass)
+		"speech_guard_pass", guardPass,
+		"cut_id", cutID, "output_epoch", aState.epoch, "director_reason", n.reason,
+		"evidence_tags", maskTags(n.mask), "bonus", n.bonus)
 	if from != n.source.profile.ID {
 		seam := p.rendered + half
 		p.history = append(p.history, director.Cut{CasterID: from, TimelineIn: p.lastCut / 48, TimelineOut: seam / 48})
@@ -748,10 +844,16 @@ func (p *programme) splice(n *transition) bool {
 	p.retiring = append(p.retiring, retiringSlot{p.active, sc})
 	p.active = n.slot
 	p.cursor = n.newAt + half
+	// A same-caster seek preserves exposure and dwell, but the skipped
+	// sentences and the crossfade are not part of the new pure take.
+	p.semanticEntry = p.cursor
 	p.delay = n.delay
 	p.session.applied.Store(int32(n.delay))
 	p.master.SetBudget(playbackBudget(n.delay), p.emit)
 	p.next = nil
+	// Any successful handoff, delay change or bridge consumes a pending
+	// skip request.
+	p.skip = nil
 	p.gap.apply(out, false)
 	p.push(out)
 	return true
@@ -801,6 +903,7 @@ func (p *programme) flushPCM() {
 			p.session.replay.pcm.Add(ingest.PCM{Start: p.emitted, Samples: out})
 		}
 		p.emitted += int64(len(out) / 2)
+		p.session.emittedTo.Store(p.emitted)
 		p.session.ready.Store(true)
 		p.session.updateAudioLevel(out)
 		if levels, ready := p.loudness.Push(out); ready {

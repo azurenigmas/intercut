@@ -146,6 +146,7 @@ type Group struct {
 }
 
 type InterfaceSettings struct {
+	Appearance   int     `json:"appearance,omitempty"`
 	Accent       int     `json:"accent"`
 	FontSize     float32 `json:"font_size"`
 	ClipboardOff bool    `json:"clipboard_off,omitempty"`
